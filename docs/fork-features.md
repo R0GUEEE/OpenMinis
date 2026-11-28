@@ -1,6 +1,6 @@
 # Fork additions (iOS)
 
-This fork adds eleven things on top of upstream OpenMinis. All of them are iOS-first;
+This fork adds sixteen things on top of upstream OpenMinis. All of them are iOS-first;
 the Android tree is untouched.
 
 ## 1. Agent plugins  `[T-agent-plugins]`
@@ -362,3 +362,120 @@ GOTOOLCHAIN=go1.25.5 ./deps/build_rclone_ios.sh   # Go 1.27 breaks rclone's json
 xcodebuild -project src/ios/Minis.xcodeproj -scheme Minis \
   -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
+
+## 12. Plugin manifests v2: declared env, user settings, and the export fix  `[T-plugins-v2]`
+
+`plugin.json` gained two fields (schemaVersion 2; a manifest that says `1` still
+loads and behaves exactly as before):
+
+```json
+{
+  "schemaVersion": 2,
+  "env": { "WEATHER_UNITS": "metric" },
+  "settings": [
+    { "key": "API_KEY", "title": "API key", "description": "From example.com.", "default": "", "secret": true }
+  ],
+  "tools": []
+}
+```
+
+* `env` — literal `KEY=VALUE` pairs exported to every tool command. Names are
+  validated (`[A-Za-z_][A-Za-z0-9_]*`, max 32 variables, 4 KB per value) and the
+  `MINIS_` prefix is reserved, so a manifest cannot forge another plugin's
+  identity or its own arguments.
+* `settings` — values the user fills in on the plugin's detail screen. Each one
+  is exported as `MINIS_SETTING_<KEY>`; while it is still empty the companion
+  `MINIS_SETTING_<KEY>_UNRESOLVED=1` is exported too, so a command can answer
+  "configure this in Settings" instead of failing on a blank credential.
+  Stored per plugin in `UserDefaults` (`minis.plugins.settings.<id>`), never in
+  `plugin.json`, and removed with the plugin.
+
+The companion fix matters more than either field: the runner assigned
+`MINIS_PLUGIN_DIR`, `MINIS_TOOL_ARGS`, … as **plain shell variables**, which a
+POSIX shell does not pass to the `exec /bin/sh -c` child. Every plugin command
+therefore saw an empty environment, and the documented argument contract did not
+work at all. They are exported now.
+
+## 13. Skill marketplace  `[T-skill-marketplace]`
+
+Skills → **+** → *Skill Marketplace*. A marketplace is any https URL serving a
+JSON catalogue; several can be added and their entries are merged, so the
+catalogue expands without an app update.
+
+```json
+{
+  "skills": [
+    {
+      "id": "pdf-tools",
+      "name": "PDF Tools",
+      "description": "Extract, merge and OCR PDFs.",
+      "url": "https://github.com/OpenMinis/MinisSkills/blob/main/skills/pdf/SKILL.md",
+      "version": "1.2.0",
+      "tags": ["documents"]
+    }
+  ]
+}
+```
+
+`url` may be a GitHub blob/tree URL or a raw URL. Installation goes through the
+existing SKILL.md importer, so the marketplace cannot write anything the manual
+importer would have rejected. Duplicate ids keep the higher `version`; a
+malformed entry is dropped instead of failing the whole catalogue; only https is
+accepted.
+
+## 14. OpenCode as a native local server  `[T-opencode-native-server]`
+
+Settings → Advanced Developer → **OpenCode Server**. Minis manages the process:
+
+* finds the CLI (`PATH`, then the official installer's directory) and can run
+  the installer itself;
+* launches `opencode serve` on `127.0.0.1:<port>` with a per-install random
+  password kept in the Keychain, logging to `/var/log/minis-opencode.log`;
+* proves it works by calling `/api/info` — the launcher exits immediately by
+  design, so an exit code proves nothing;
+* stops the whole process family (the leader alone leaves the port and its
+  SQLite lock behind, which makes the next start fail with "Storage is in use");
+* re-probes every 20 s while the app runs and restarts a server that died.
+
+The agent gets two tools while the service is enabled:
+
+| tool | effect |
+|---|---|
+| `opencode_status` | status, version, port, log tail; `action` = `start` / `stop` / `restart` |
+| `opencode_task` | create or continue a session, prompt it, wait for the answer |
+
+Sessions live in the server, so `opencode_task` with a `session` id continues the
+same conversation. iOS suspends the whole app — and the server with it — so
+"always on" means "while Minis is running".
+
+## 15. Advanced Developer settings  `[T-advanced-developer]`
+
+Settings → **Advanced Developer**. Two halves:
+
+* **Container snapshot** — kernel, distribution, shell, package count, disk,
+  memory, process count and uptime, read from the guest (`uname`, `/proc`, `apk`,
+  `df`), not from cached state.
+* **Linux system** — hostname (+ `/etc/hosts`), DNS resolvers, timezone, apk
+  repositories and a login-shell snippet at `/etc/profile.d/minis-dev.sh`. Every
+  field is validated before it reaches a root-owned file (a hostname with a `;`
+  is a rejected hostname, not a command), nothing is written until Apply, and
+  each Apply reports the container's own output. The screen also installs a
+  developer toolchain (git, curl, ripgrep, jq, bash, nano, less, ssh) and links
+  to tool visibility, environment variables, the config audit and the logs.
+
+## 16. AOJIT reports what the runtime is actually doing  `[T-aojit-report-size]`
+
+* `+aojitStatusReport` asks `jit_describe` for its size, grows and retries, and
+  NUL-terminates the buffer. It used to truncate at a fixed 16 KB — a truncated
+  report silently drops module rows, so coverage looked fine while being wrong.
+* `+applyAOJIT` logs accepted vs **REFUSED**, and the settings section parses the
+  runtime's own `AOT: on|off` line, warning when the toggle is on and the
+  runtime disagrees. Previously every row showed green while AOT did nothing.
+* `refresh()` carries a generation token (overlapping probes cannot publish a
+  stale map) and builds its states dictionary with an explicit loop:
+  `Dictionary(uniqueKeysWithValues:)` **trapped** on a duplicated catalogue row,
+  which is exactly what adding an image produces.
+* Each run persists a validation snapshot (ready/mismatch counts, abi, runtime
+  mode, report head) and the section shows when it was taken.
+* `AOJITShellStats` warns once when a non-empty report no longer matches the
+  parser, instead of logging `blocks=+0` forever.
