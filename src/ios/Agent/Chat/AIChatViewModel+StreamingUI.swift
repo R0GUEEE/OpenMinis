@@ -120,6 +120,7 @@ extension AIChatViewModel {
         // hit `cachedContent` (skip re-parse) AND keys its content-hash off the
         // stable `blocks.hashValue` so the per-coordinator hash-skip can land.
         // No extra work: we were already computing this MarkdownContent here.
+        if block.cachedMarkdown != nil, block.cachedAttributedString != nil { return }
         let content = block.cachedMarkdown ?? MarkdownContent(prepareMarkdownForRender(block.content))
         block.cachedMarkdown = content
         block.cachedAttributedString = autoreleasepool {
@@ -224,10 +225,10 @@ extension AIChatViewModel {
             // deferred until the sheet is dismissed. If the sheet never dismisses properly,
             // the cell stays empty.
             logger.info("[StreamText] DEFERRED — uiSuspended=true text len=\(text.count) cacheAttr=\(shouldCacheAttributedString) blockId=\(block.id)")
-            let existing = deferredStreamingTextUpdates.first(where: {
+            let existingIdx = deferredStreamingTextUpdates.firstIndex(where: {
                 $0.messageId == message.id && $0.blockId == block.id
             })
-            let mergedCacheFlag = shouldCacheAttributedString || (existing?.cacheAttributedString == true)
+            let mergedCacheFlag = shouldCacheAttributedString || (existingIdx.map { deferredStreamingTextUpdates[$0].cacheAttributedString } == true)
             let pending = DeferredStreamingTextUpdate(
                 messageId: message.id,
                 blockId: block.id,
@@ -235,9 +236,7 @@ extension AIChatViewModel {
                 parsedMarkdown: parsedMarkdown,
                 cacheAttributedString: mergedCacheFlag
             )
-            if let existingIdx = deferredStreamingTextUpdates.firstIndex(where: {
-                $0.messageId == message.id && $0.blockId == block.id
-            }) {
+            if let existingIdx {
                 deferredStreamingTextUpdates[existingIdx] = pending
             } else {
                 deferredStreamingTextUpdates.append(pending)
@@ -264,6 +263,9 @@ extension AIChatViewModel {
         cacheAttributedString shouldCacheAttributedString: Bool
     ) {
         let wasEmpty = block.content.isEmpty
+        if block.content != text {
+            block.cachedAttributedString = nil
+        }
         block.content = text
         if let parsedMarkdown {
             block.cachedMarkdown = parsedMarkdown
