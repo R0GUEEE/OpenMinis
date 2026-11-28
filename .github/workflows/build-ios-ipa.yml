@@ -1,5 +1,7 @@
 name: Build iOS IPA
 
+# Rebuild requested for the consolidated main branch.
+
 on:
   workflow_dispatch:
   push:
