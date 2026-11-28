@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import Foundation
 
 struct RootfsManagementView: View {
     @StateObject private var viewModel = RootfsManagementViewModel()
@@ -450,7 +451,8 @@ private struct LocalGuestService: Codable, Identifiable {
               parts.user == nil, parts.password == nil,
               parts.query == nil, parts.fragment == nil else { return nil }
         if let port = parts.port, !(1...65535).contains(port) { return nil }
-        return parts.url
+        guard let url = parts.url, url.host != nil else { return nil }
+        return url
     }
 }
 
