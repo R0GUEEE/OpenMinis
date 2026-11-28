@@ -1,0 +1,20 @@
+/* Info.plist permission strings — Vietnamese */
+
+"NSLocationWhenInUseUsageDescription" = "Minis dùng vị trí của bạn để ghi lại nơi các phiên tác nhân được bắt đầu trong lịch sử phiên.";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "Minis dùng vị trí khi chạy nền để giữ các tác vụ của tác nhân hoạt động khi ứng dụng ở chế độ nền. Dữ liệu vị trí chỉ được dùng để ghi lại lịch sử kết nối của phiên.";
+"NSCalendarsUsageDescription" = "Minis dùng quyền truy cập lịch để tác nhân AI có thể tra cứu lịch của bạn, kiểm tra thời gian rảnh và tạo sự kiện thay bạn.";
+"NSCalendarsFullAccessUsageDescription" = "Minis dùng quyền truy cập lịch để tác nhân AI có thể tra cứu lịch của bạn, kiểm tra thời gian rảnh và tạo sự kiện thay bạn.";
+"NSRemindersUsageDescription" = "Minis dùng quyền truy cập lời nhắc để tác nhân AI có thể tra cứu và tạo lời nhắc thay bạn.";
+"NSRemindersFullAccessUsageDescription" = "Minis dùng quyền truy cập lời nhắc để tác nhân AI có thể tra cứu và tạo lời nhắc thay bạn.";
+"NSCameraUsageDescription" = "Minis cần quyền truy cập máy ảnh để chụp ảnh cho các cuộc trò chuyện với AI.";
+"NSPhotoLibraryUsageDescription" = "Minis cần quyền truy cập thư viện ảnh để đính kèm hình ảnh vào các cuộc trò chuyện với AI.";
+"NSPhotoLibraryAddUsageDescription" = "Minis cần quyền để lưu video và hình ảnh vào thư viện ảnh của bạn.";
+"NSHealthShareUsageDescription" = "Minis dùng quyền truy cập HealthKit để tác nhân AI có thể đọc dữ liệu sức khỏe của bạn như số bước, nhịp tim, giấc ngủ và bài tập thay bạn.";
+"NSHealthUpdateUsageDescription" = "Minis dùng quyền ghi HealthKit để tác nhân AI có thể ghi lại dữ liệu sức khỏe như số bước, cân nặng và lượng nước uống thay bạn.";
+"NSContactsUsageDescription" = "Minis dùng quyền truy cập danh bạ để tác nhân AI có thể tìm kiếm, xem và quản lý danh bạ của bạn thay bạn.";
+"NSAppleMusicUsageDescription" = "Minis dùng quyền truy cập thư viện media để tác nhân AI có thể tìm kiếm thư viện nhạc và điều khiển phát nhạc thay bạn.";
+"NSMicrophoneUsageDescription" = "Minis cần quyền truy cập micrô để nhập giọng nói thành văn bản trong trò chuyện.";
+"NSSpeechRecognitionUsageDescription" = "Minis dùng nhận dạng giọng nói để chuyển giọng nói của bạn thành tin nhắn văn bản.";
+"NSHomeKitUsageDescription" = "Minis dùng quyền truy cập HomeKit để tác nhân AI có thể tra cứu và điều khiển các phụ kiện nhà thông minh thay bạn.";
+"NSAlarmKitUsageDescription" = "Minis dùng AlarmKit để tác nhân AI có thể đặt báo thức và hẹn giờ thay bạn.";
+"NSLocalNetworkUsageDescription" = "Máy ảo cần quyền truy cập mạng để hoạt động với SLIRP";

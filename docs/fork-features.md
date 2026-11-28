@@ -1,6 +1,6 @@
 # Fork additions (iOS)
 
-This fork adds sixteen things on top of upstream OpenMinis. All of them are iOS-first;
+This fork adds nineteen things on top of upstream OpenMinis. All of them are iOS-first;
 the Android tree is untouched.
 
 ## 1. Agent plugins  `[T-agent-plugins]`
@@ -479,3 +479,37 @@ Settings → **Advanced Developer**. Two halves:
   mode, report head) and the section shows when it was taken.
 * `AOJITShellStats` warns once when a non-empty report no longer matches the
   parser, instead of logging `blocks=+0` forever.
+
+## 17. "Recently Used" in the model picker  `[T-picker-recents]`
+
+The picker is sorted for *finding* a model you have never used, which is the
+wrong order for the one you keep coming back to. The last five models picked
+**by hand** — a tap in the picker; group binds, automatic fallback and the
+agent's own `model_choice` are not choices the user made for this session — now
+sit at the top under *Recently Used*, most recent first, with a Clear action.
+
+Stored as entry ids in `UserDefaults` (`modelPicker.recentEntryIds`), resolved
+against the live store on every open, so a removed provider or a renamed entry
+simply drops out instead of leaving a broken row. Hidden while searching and in
+multi-select mode, where it would compete with the answer.
+
+## 18. Crop screen for the picture  `[T-avatar-crop]`
+
+Picking a photo for the assistant now opens a crop sheet: a circular viewport
+with pinch-zoom and drag, then *Use Photo*. The crop is rendered from the
+original image with `UIGraphicsImageRenderer` — not a screenshot of the preview —
+capped at 1024 px, and the drag offset is clamped so a transparent corner can
+never be saved. Previously a portrait photo was stored whole and then clipped by
+the avatar view, which kept the middle band of a face with no way to choose.
+
+## 19. Vietnamese  `[T-locale-vi]`
+
+`vi` is a first-class language: the permission strings, the picker entry
+(*Tiếng Việt*), `CFBundleLocalizations`, the pbxproj variant group, and 3,049 of
+the catalog's 3,158 keys translated. The remaining 109 are product names,
+symbols, format-only keys and 18 entries the catalog has never had a
+`localizations` block for; they fall back to English at runtime.
+
+Added with the repository's own tooling (`scripts/register_locale.py`,
+`scripts/add_locale.py`), which splices the catalog instead of re-serialising it
+and asserts that every pre-existing locale stays byte-identical.

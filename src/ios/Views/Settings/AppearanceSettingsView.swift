@@ -56,6 +56,7 @@ private let supportedLanguages: [LanguageOption] = [
     LanguageOption(id: "ro",    name: "Română", flag: "🇷🇴"),
     LanguageOption(id: "pt-BR", name: "Português (Brasil)", flag: "🇧🇷"),
     LanguageOption(id: "hr",    name: "Hrvatski", flag: "🇭🇷"),
+    LanguageOption(id: "vi",    name: "Tiếng Việt", flag: "🇻🇳"),
 ]
 
 private struct FontScaleRow: View {
