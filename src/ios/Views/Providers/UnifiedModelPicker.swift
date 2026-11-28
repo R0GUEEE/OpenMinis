@@ -249,6 +249,8 @@ struct ModelPickerConfig {
 struct UnifiedModelPicker: View {
     let config: ModelPickerConfig
     @ObservedObject private var store = ProviderConfigStore.shared
+    /// [T-picker-recents] Last hand-picked models, shown at the top.
+    @ObservedObject private var recents = ModelRecents.shared
     /// Observed so the System voice rows rebuild when the available-voices roster
     /// changes (Enhanced/Premium pack download, Personal Voice creation).
     @ObservedObject private var systemVoiceRoster = SystemVoiceRoster.shared
@@ -352,6 +354,13 @@ struct UnifiedModelPicker: View {
 
     private func matchesPreference(_ modality: ModelModality, prefs: [ModelModality]) -> Bool {
         prefs.contains { modality.isSuperset(of: $0) }
+    }
+
+    /// Stored ids resolved against the live store; an entry that no longer
+    /// exists (provider removed, model renamed) is skipped rather than shown
+    /// as a broken row.
+    private var recentEntries: [ModelEntry] {
+        recents.entries(in: store)
     }
 
     private var candidateEntries: [ModelEntry] {
@@ -587,6 +596,32 @@ struct UnifiedModelPicker: View {
                         Text(note)
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            // [T-picker-recents] Hand-picked models first: the list below is
+            // sorted for FINDING a model, not for returning to one. Hidden while
+            // searching (the search results are the answer then) and in
+            // multi-select (that mode assembles a group; it binds nothing).
+            if debouncedSearch.isEmpty, !isMulti, !recentEntries.isEmpty {
+                Section {
+                    ForEach(recentEntries) { entry in
+                        entryRow(entry)
+                    }
+                } header: {
+                    HStack {
+                        Text("Recently Used")
+                        Spacer()
+                        Button {
+                            recents.clear()
+                        } label: {
+                            Text("Clear")
+                                .font(.caption)
+                                .textCase(nil)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.tint)
                     }
                 }
             }
@@ -1192,6 +1227,7 @@ struct UnifiedModelPicker: View {
         .contentShape(Rectangle())
         .onTapGesture {
             guard !disabled else { return }
+            recents.record(entry)
             if let inGroup = config.onSelectInGroup {
                 inGroup(entry, parentGroup)
             } else {
@@ -1518,6 +1554,7 @@ struct UnifiedModelPicker: View {
             if isMulti {
                 toggleSelection(entry.id)
             } else {
+                recents.record(entry)
                 config.onSelect?(entry)
                 dismissIfNeeded()
             }

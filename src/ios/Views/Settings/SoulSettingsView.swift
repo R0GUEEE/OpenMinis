@@ -526,6 +526,15 @@ private struct SoulIconEditing: ViewModifier {
     @Binding var photoItem: PhotosPickerItem?
     @Binding var iconError: String?
 
+    /// [T-avatar-crop] A photo waiting to be cropped. `UIImage` is not
+    /// Identifiable, so it travels in a wrapper.
+    @State private var cropSource: CropSource?
+
+    private struct CropSource: Identifiable {
+        let id = UUID()
+        let image: UIImage
+    }
+
     func body(content: Content) -> some View {
         content
             // A sheet, not an alert: an alert body only takes text fields and
@@ -542,6 +551,22 @@ private struct SoulIconEditing: ViewModifier {
             .onChange(of: photoItem) { newItem in
                 guard let newItem else { return }
                 Task { await applyPickedImage(newItem) }
+            }
+            // [T-avatar-crop] Crop before storing: the avatar view clips to a
+            // circle, so an uncropped portrait lost the top of the face with no
+            // way to choose what to keep.
+            .sheet(item: $cropSource) { source in
+                AvatarCropView(image: source.image) {
+                    cropSource = nil
+                } onUse: { cropped in
+                    cropSource = nil
+                    switch SoulIconImage.encode(cropped) {
+                    case .success(let uri):
+                        icon = uri
+                    case .failure:
+                        iconError = AppLocalized("That image couldn't be read.")
+                    }
+                }
             }
             .alert(AppLocalized("Can't use that image"),
                    isPresented: Binding(get: { iconError != nil },
@@ -576,18 +601,11 @@ private struct SoulIconEditing: ViewModifier {
             await MainActor.run { iconError = AppLocalized("That image couldn't be read.") }
             return
         }
-        // [T-soul-icon-opaque-rounded] Opaque images are accepted now — the
-        // transparency requirement was a presentation concern and moved to
-        // `SoulIconView`, which clips every image to a rounded rectangle. Only
-        // an undecodable image is refused here, so this path and the
-        // `minis-config` path apply exactly the same rule.
-        switch SoulIconImage.encode(image) {
-        case .success(let uri):
-            await MainActor.run { icon = uri }
-        case .failure:
-            await MainActor.run {
-                iconError = AppLocalized("That image couldn't be read.")
-            }
-        }
+        // [T-avatar-crop] Opaque images are accepted; the transparency question
+        // is a presentation concern handled by `SoulIconView`'s circular clip.
+        // Only an undecodable image is refused here, so this path and the
+        // `minis-config` path still apply the same rule — the crop step only
+        // decides WHICH square of the photo is kept.
+        await MainActor.run { cropSource = CropSource(image: image) }
     }
 }
