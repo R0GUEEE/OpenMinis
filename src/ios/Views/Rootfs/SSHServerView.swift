@@ -248,14 +248,10 @@ struct SSHServerSettingsView: View {
                     get: { manager.permitRootLogin },
                     set: { manager.setPermitRootLogin($0) }
                 ))
-                Toggle(AppLocalized("Allow Empty Password"), isOn: Binding(
-                    get: { manager.allowEmptyPassword },
-                    set: { manager.setAllowEmptyPassword($0) }
-                ))
             } header: {
                 Text(AppLocalized("Authentication"))
             } footer: {
-                Text(AppLocalized("These map to PasswordAuthentication, PermitRootLogin and PermitEmptyPasswords in sshd_config. With an empty password and PermitEmptyPasswords on, anyone who can reach the port can log in as root — only do that on a trusted network."))
+                Text(AppLocalized("Password authentication and root login are configurable. Empty passwords are prohibited."))
             }
 
             Section {
@@ -291,24 +287,20 @@ struct SSHServerSettingsView: View {
             } header: {
                 Text(AppLocalized("Password Authentication"))
             } footer: {
-                Text(AppLocalized("Stored in the iOS Keychain and re-applied to the root account every time the server starts. Empty means no password (requires Allow Empty Password)."))
+                Text(AppLocalized("Stored in the iOS Keychain and re-applied to the root account every time the server starts. Empty legacy passwords are replaced with a generated password."))
             }
 
             Section {
-                TextField(AppLocalized("New password (any length; empty = none)"), text: $newPassword)
+                SecureField(AppLocalized("New password"), text: $newPassword)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                 Button(AppLocalized("Set Password")) {
                     let value = newPassword
                     if manager.setPassword(value) {
                         newPassword = ""
-                        if value.isEmpty {
-                            notify(AppLocalized("Empty password set. Anyone who can reach the port can log in as root."))
-                        } else {
-                            notify(AppLocalized("Password updated (\(value.count) characters)."))
-                        }
+                        notify(AppLocalized("Password updated."))
                     } else {
-                        notify(AppLocalized("The password can contain any characters except line breaks."))
+                        notify(AppLocalized("Enter a nonempty password without line breaks."))
                     }
                 }
                 if manager.hasEmptyPassword {
@@ -319,7 +311,7 @@ struct SSHServerSettingsView: View {
             } header: {
                 Text(AppLocalized("Change Password"))
             } footer: {
-                Text(AppLocalized("There is no minimum length. Clearing the field and tapping Set Password removes the password and enables empty-password logins."))
+                Text(AppLocalized("Empty passwords are not accepted. Use a strong password or public-key authentication."))
             }
 
             Section {
