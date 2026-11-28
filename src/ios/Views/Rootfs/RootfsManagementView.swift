@@ -90,6 +90,8 @@ struct RootfsManagementView: View {
             // [T-container-network-dns GH#396]
             ContainerNetworkSection()
 
+            LocalGuestServicesSection()
+
             Section("Actions") {
                 if !viewModel.isInstalled {
                     Button(action: { viewModel.install() }) {
@@ -429,5 +431,106 @@ struct ContainerNetworkSection: View {
         inUse = text.split(separator: "\n")
             .filter { $0.hasPrefix("nameserver ") }
             .map { String($0.dropFirst("nameserver ".count)) }
+    }
+}
+
+
+// MARK: - Guest service registry
+
+private struct LocalGuestService: Codable, Identifiable {
+    var id = UUID()
+    var name: String
+    var endpoint: String
+    var kind: String
+
+    static func validatedURL(_ raw: String) -> URL? {
+        guard let parts = URLComponents(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = parts.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = parts.host, !host.isEmpty,
+              parts.user == nil, parts.password == nil,
+              parts.query == nil, parts.fragment == nil else { return nil }
+        if let port = parts.port, !(1...65535).contains(port) { return nil }
+        return parts.url
+    }
+}
+
+private struct LocalGuestServicesSection: View {
+    @AppStorage("guestServices.registry.v1") private var registry = Data()
+    @Environment(\.openURL) private var openURL
+    @State private var name = ""
+    @State private var endpoint = ""
+    @State private var kind = "Local Linux"
+    @State private var error: String?
+
+    private var services: [LocalGuestService] {
+        (try? JSONDecoder().decode([LocalGuestService].self, from: registry)) ?? []
+    }
+
+    var body: some View {
+        Section {
+            NavigationLink("Guest Services") {
+                Form {
+                    Section("Registered services") {
+                        if services.isEmpty { Text("No services registered").foregroundStyle(.secondary) }
+                        ForEach(services) { service in
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(service.name).font(.headline)
+                                Text(service.kind).font(.caption)
+                                Text(service.endpoint).font(.caption).textSelection(.enabled)
+                                Button("Open service") {
+                                    if let url = LocalGuestService.validatedURL(service.endpoint) { openURL(url) }
+                                }
+                            }
+                        }
+                        .onDelete { offsets in
+                            var updated = services
+                            updated.remove(atOffsets: offsets)
+                            save(updated)
+                        }
+                    }
+                    Section("Add service") {
+                        TextField("Service name", text: $name)
+                        Picker("Host environment", selection: $kind) {
+                            ForEach(["Local Linux", "Docker / Podman host", "Virtual machine", "Proxmox host", "Other LAN host"], id: \.self) { Text($0) }
+                        }
+                        TextField("http://127.0.0.1:8080", text: $endpoint)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button("Register service") {
+                            guard let url = LocalGuestService.validatedURL(endpoint) else {
+                                error = "Enter an HTTP or HTTPS URL without embedded credentials, query or fragment."
+                                return
+                            }
+                            var updated = services
+                            updated.append(LocalGuestService(name: name.trimmingCharacters(in: .whitespacesAndNewlines), endpoint: url.absoluteString, kind: kind))
+                            save(updated)
+                            name = ""
+                            endpoint = ""
+                        }
+                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        if let error { Text(error).foregroundStyle(.red) }
+                    }
+                    Section {
+                        Text("Register an already-running web service using an address reachable from iOS. This registry does not create containers or virtual machines. Local services may stop when iOS suspends their host app. Use HTTPS for sensitive services.")
+                            .font(.caption)
+                    }
+                }
+                .navigationTitle("Guest Services")
+            }
+        } header: {
+            Text("Containers & Virtual Machines")
+        } footer: {
+            Text("Access web services hosted in the Linux sandbox or on reachable external guest hosts.")
+        }
+    }
+
+    private func save(_ updated: [LocalGuestService]) {
+        do {
+            registry = try JSONEncoder().encode(updated)
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 }
