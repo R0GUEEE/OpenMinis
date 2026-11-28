@@ -422,20 +422,28 @@ enum AOJITModuleProbe {
     /// NT_GNU_BUILD_ID from the PT_NOTE segments of a 64-bit little-endian ELF.
     static func buildId(inELF d: Data) -> String? {
         let b = [UInt8](d)
-        guard b.count >= 64, b[0] == 0x7f, b[1] == 0x45, b[2] == 0x4c, b[3] == 0x46, b[4] == 2 else { return nil }
+        guard b.count >= 64, b[0] == 0x7f, b[1] == 0x45, b[2] == 0x4c, b[3] == 0x46, b[4] == 2, b[5] == 1 else { return nil }
         func u16(_ o: Int) -> Int { o + 2 <= b.count ? Int(b[o]) | Int(b[o + 1]) << 8 : 0 }
         func u32(_ o: Int) -> Int { o + 4 <= b.count ? (0..<4).reduce(0) { $0 | Int(b[o + $1]) << (8 * $1) } : 0 }
-        func u64(_ o: Int) -> Int { o + 8 <= b.count ? (0..<8).reduce(0) { $0 | Int(b[o + $1]) << (8 * $1) } : 0 }
+        func u64(_ o: Int) -> Int {
+            guard o >= 0, o <= b.count - 8 else { return -1 }
+            let value = (0..<8).reduce(UInt64(0)) { $0 | UInt64(b[o + $1]) << (8 * $1) }
+            return Int(exactly: value) ?? -1
+        }
         let phoff = u64(0x20), phentsize = u16(0x36), phnum = u16(0x38)
-        for i in 0..<phnum {
+        guard phoff >= 0, phoff <= b.count, phentsize >= 56 else { return nil }
+        let available = min(phnum, (b.count - phoff) / phentsize)
+        for i in 0..<available {
             let ph = phoff + i * phentsize
             guard u32(ph) == 4 else { continue }  // PT_NOTE
             var off = u64(ph + 8)
-            let end = off + u64(ph + 32)
+            let size = u64(ph + 32)
+            guard off >= 0, off <= b.count, size >= 0 else { continue }
+            let end = off + min(size, b.count - off)
             while off + 12 <= min(end, b.count) {
                 let namesz = u32(off), descsz = u32(off + 4), type = u32(off + 8)
                 let desc = off + 12 + ((namesz + 3) & ~3)
-                if type == 3, namesz == 4, desc + descsz <= b.count,
+                if type == 3, namesz == 4, descsz > 0, desc <= end, descsz <= end - desc,
                    b[off + 12] == 0x47, b[off + 13] == 0x4e, b[off + 14] == 0x55 {  // "GNU"
                     return b[desc..<(desc + descsz)].map { String(format: "%02x", $0) }.joined()
                 }
@@ -518,6 +526,7 @@ final class AOJITSettingsModel: ObservableObject {
     /// Bumped per refresh; a result from an older generation is dropped so two
     /// overlapping probes cannot publish a stale states map.
     private var refreshGeneration = 0
+    private var refreshTask: Task<Void, Never>?
 
     /// Where the last validation run is recorded, so a support report can say
     /// what the screen actually saw instead of relying on a transient label.
@@ -526,14 +535,18 @@ final class AOJITSettingsModel: ObservableObject {
     func setEnabled(_ on: Bool) {
         ISHKernel.setAOJITEnabled(on)
         enabled = on
-        if on { refresh() }
+        if on { refresh() } else {
+            refreshGeneration &+= 1
+            refreshTask?.cancel()
+        }
     }
 
     func refresh() {
         refreshGeneration &+= 1
         let generation = refreshGeneration
         for image in AOJITImage.catalog { states[image.id] = .checking }
-        Task.detached(priority: .userInitiated) {
+        refreshTask?.cancel()
+        refreshTask = Task.detached(priority: .utility) {
             // [T-aojit-probe-unique] Built with an explicit loop rather than
             // `Dictionary(uniqueKeysWithValues:)`: `id` is the module path, so a
             // duplicated catalogue row used to TRAP here — and adding an image
@@ -542,8 +555,10 @@ final class AOJITSettingsModel: ObservableObject {
             // instead of the app.
             var result: [String: AOJITModuleState] = [:]
             for image in AOJITImage.catalog where result[image.id] == nil {
+                guard !Task.isCancelled else { return }
                 result[image.id] = AOJITModuleProbe.state(for: image)
             }
+            guard !Task.isCancelled else { return }
             let report = ISHKernel.aojitStatusReport()
             await MainActor.run { [weak self] in
                 guard let self, self.refreshGeneration == generation else { return }
