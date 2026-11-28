@@ -17,6 +17,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 struct AvatarCropView: View {
     let image: UIImage
