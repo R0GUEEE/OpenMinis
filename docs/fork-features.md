@@ -1,6 +1,6 @@
 # Fork additions (iOS)
 
-This fork adds nineteen things on top of upstream OpenMinis. All of them are iOS-first;
+This fork adds twenty things on top of upstream OpenMinis. All of them are iOS-first;
 the Android tree is untouched.
 
 ## 1. Agent plugins  `[T-agent-plugins]`
@@ -513,3 +513,40 @@ symbols, format-only keys and 18 entries the catalog has never had a
 Added with the repository's own tooling (`scripts/register_locale.py`,
 `scripts/add_locale.py`), which splices the catalog instead of re-serialising it
 and asserts that every pre-existing locale stays byte-identical.
+
+## 20. GitHub repositories as plugin-marketplace sources  `[T-plugin-marketplace-github]`
+
+Plugins → Manage → **Marketplace** → **Add Source…** now accepts a repository,
+not only a JSON catalogue. Every shape a person pastes works:
+
+```
+github.com/<owner>/<repo>
+github.com/<owner>/<repo>/tree/<branch>/<folder>
+github.com/<owner>/<repo>/blob/<branch>/plugins.json
+raw.githubusercontent.com/<owner>/<repo>/<branch>/plugins.json
+```
+
+Resolution is three tiers, cheapest first:
+
+1. **A file URL** (`/blob/…`, `raw.…`) is the catalogue — used as-is.
+2. **A conventional catalogue** in the repository or the folder the URL points
+   at (`plugins.json`, `plugin-marketplace.json`, `marketplace.json`,
+   `catalog.json`, `catalogue.json`, `index.json`, `plugins/index.json`) —
+   probed on the URL's branch, or on the default branch the API reports.
+3. **The repository tree**, read ONCE via the git-trees API: every directory
+   containing a `plugin.json` becomes an entry (id = folder name, author =
+   owner, link = the folder on GitHub). The download is the repository zip and
+   a new `subdirectory` field tells the installer which folder is the plugin,
+   validated as a relative path so a catalogue cannot escape the archive.
+
+A repository source is resolved **before** it is stored, so a typo or a
+repository with nothing in it fails with a message instead of leaving a
+permanently empty list. Results are cached for ten minutes (unauthenticated
+GitHub allows 60 requests/hour per IP, and a 403 says exactly that rather than
+looking like a broken catalogue).
+
+The install path also stopped assuming a catalogue's id: a discovered entry is
+named after its folder, so its id is a location, not a promise — only entries
+that came from a declared catalogue are checked against the installed manifest's
+id, and an entry installed from a repository archive is reported with the id the
+manifest actually has.

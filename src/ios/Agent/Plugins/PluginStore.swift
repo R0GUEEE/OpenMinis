@@ -192,13 +192,16 @@ final class PluginStore: ObservableObject {
 
     /// Install a zip already downloaded into memory (the marketplace path).
     @discardableResult
-    func install(downloadedArchive data: Data) throws -> InstalledPlugin {
+    /// [T-plugin-marketplace-github] `subdirectory` names the folder inside the
+    /// archive that holds plugin.json, for a multi-plugin repository where the
+    /// download is the whole repository zip.
+    func install(downloadedArchive data: Data, subdirectory: String? = nil) throws -> InstalledPlugin {
         let staging = fm.temporaryDirectory.appendingPathComponent("plugin-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: staging) }
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
         let zip = staging.appendingPathComponent("payload.zip")
         try data.write(to: zip, options: .atomic)
-        return try install(archiveURL: zip)
+        return try install(archiveURL: zip, subdirectory: subdirectory)
     }
 
     /// A `.zip` by extension or by content type (a file named `plugin` with a
@@ -271,11 +274,46 @@ final class PluginStore: ObservableObject {
     /// Install from a .zip: the archive must contain plugin.json either at its
     /// root or inside a single top-level folder.
     @discardableResult
-    func install(archiveURL: URL, replacing: Bool = true) throws -> InstalledPlugin {
+    func install(archiveURL: URL, replacing: Bool = true, subdirectory: String? = nil) throws -> InstalledPlugin {
         let staging = fm.temporaryDirectory.appendingPathComponent("plugin-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: staging) }
         try BackupZipExtractor.extract(archiveURL, to: staging)
+        if let subdirectory, !subdirectory.isEmpty {
+            let target = try Self.directory(inExtracted: staging, subdirectory: subdirectory)
+            return try install(payloadDirectory: target, replacing: replacing)
+        }
         return try install(payloadDirectory: staging, replacing: replacing)
+    }
+
+    /// Resolve `subdirectory` inside an extracted archive: step into the single
+    /// top-level folder GitHub wraps everything in (`<repo>-<branch>/`), then
+    /// follow the components. Every component must be a plain relative name —
+    /// the value comes from a catalogue, i.e. from outside the app.
+    nonisolated static func directory(inExtracted root: URL, subdirectory: String) throws -> URL {
+        let fm = FileManager.default
+        var base = root
+        if !fm.fileExists(atPath: root.appendingPathComponent("plugin.json").path) {
+            let children = (try? fm.contentsOfDirectory(
+                at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]
+            )) ?? []
+            let dirs = children.filter {
+                (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+                    && !$0.lastPathComponent.hasPrefix("__MACOSX")
+            }
+            if dirs.count == 1, let only = dirs.first { base = only }
+        }
+        for component in subdirectory.split(separator: "/") {
+            let part = String(component)
+            guard part != ".", part != "..", !part.hasPrefix("\\") else {
+                throw InstallError.invalidArchive(
+                    "The catalogue's subdirectory is not a relative path inside the archive.")
+            }
+            base.appendPathComponent(part, isDirectory: true)
+        }
+        guard fm.fileExists(atPath: base.appendingPathComponent("plugin.json").path) else {
+            throw InstallError.pluginJSONNotFound
+        }
+        return base
     }
 
     /// Install from an already-unpacked directory (used by the zip path and by

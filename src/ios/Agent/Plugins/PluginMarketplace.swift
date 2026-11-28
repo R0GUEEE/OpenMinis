@@ -43,11 +43,16 @@ struct PluginMarketplaceEntry: Identifiable, Codable, Equatable {
     var sha256: String?
     var minAppVersion: String?
     var tags: [String]?
+    /// [T-plugin-marketplace-github] Folder inside the archive that holds
+    /// plugin.json, for entries discovered in a multi-plugin repository where
+    /// the download is the whole repository zip. nil = the archive's own
+    /// layout (root, or one level down) decides.
+    var subdirectory: String?
 
     enum CodingKeys: String, CodingKey {
         case id, name, version, description, author, homepage
         case downloadURL = "download_url"
-        case sha256, minAppVersion = "min_app_version", tags
+        case sha256, minAppVersion = "min_app_version", tags, subdirectory
     }
 
     /// Accepts the snake_case keys a static JSON file is likely to use as well
@@ -69,11 +74,12 @@ struct PluginMarketplaceEntry: Identifiable, Codable, Equatable {
         sha256 = try c.decodeIfPresent(String.self, forKey: .sha256)?.lowercased()
         minAppVersion = try c.decodeIfPresent(String.self, forKey: .minAppVersion)
         tags = try c.decodeIfPresent([String].self, forKey: .tags)
+        subdirectory = try c.decodeIfPresent(String.self, forKey: .subdirectory)
     }
 
     init(id: String, name: String, version: String, description: String? = nil, author: String? = nil,
          homepage: String? = nil, downloadURL: URL, sha256: String? = nil, minAppVersion: String? = nil,
-         tags: [String]? = nil) {
+         tags: [String]? = nil, subdirectory: String? = nil) {
         self.id = id
         self.name = name
         self.version = version
@@ -84,6 +90,7 @@ struct PluginMarketplaceEntry: Identifiable, Codable, Equatable {
         self.sha256 = sha256
         self.minAppVersion = minAppVersion
         self.tags = tags
+        self.subdirectory = subdirectory
     }
 }
 
@@ -151,9 +158,16 @@ final class PluginMarketplace: ObservableObject {
     static let maxArchiveBytes = 40 * 1024 * 1024
 
     private static let sourcesKey = "minis.plugins.marketplaceSources"
+    /// [T-plugin-marketplace-github] github.com repositories added as sources.
+    private static let repoSourcesKey = "minis.plugins.marketplaceRepoSources"
 
     /// User-added catalogue URLs. Persisted; the default list is empty.
     @Published private(set) var sources: [URL] = []
+    /// [T-plugin-marketplace-github] Repositories added as sources, exactly as
+    /// the user typed them (`github.com/o/r`, or with `/tree/<branch>/<path>`).
+    /// Resolution to a catalogue or to a list of plugin folders happens in
+    /// `GitHubSourceResolver` and is cached for ten minutes.
+    @Published private(set) var repoSources: [String] = []
     @Published private(set) var entries: [PluginMarketplaceEntry] = []
     @Published private(set) var isLoading = false
     /// Per-entry import state, keyed by entry id.
@@ -171,6 +185,7 @@ final class PluginMarketplace: ObservableObject {
 
     private init() {
         sources = Self.loadSources()
+        repoSources = UserDefaults.standard.stringArray(forKey: Self.repoSourcesKey) ?? []
     }
 
     // MARK: Sources
@@ -184,10 +199,49 @@ final class PluginMarketplace: ObservableObject {
         UserDefaults.standard.set(sources.map(\.absoluteString), forKey: Self.sourcesKey)
     }
 
-    /// Add a catalogue URL. Rejects non-https, and a URL already present.
+    private func persistRepoSources() {
+        UserDefaults.standard.set(repoSources, forKey: Self.repoSourcesKey)
+    }
+
+    /// Stable key for a repository's errors in the UI.
+    static func repoDisplayURL(_ raw: String) -> URL {
+        if let ref = GitHubRepoRef.parse(raw) {
+            if let url = URL(string: "https://github.com/\(ref.slug)") { return url }
+        }
+        return URL(string: raw) ?? URL(string: "https://github.com")!
+    }
+
+    /// Add a source: an https catalogue URL, or a GitHub repository.
+    ///
+    /// [T-plugin-marketplace-github] A repository is accepted in every shape a
+    /// person pastes — `github.com/o/r`, a `/tree/<branch>/<path>` directory, or
+    /// a `/blob/…/plugins.json` file — and is resolved before it is stored, so a
+    /// typo or a repository with no plugins fails here with a message instead of
+    /// silently producing an empty list forever.
     @discardableResult
-    func addSource(_ raw: String) -> Bool {
+    func addSource(_ raw: String) async -> Bool {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            lastError = MarketError.badSourceURL.errorDescription
+            return false
+        }
+
+        if GitHubRepoRef.parse(trimmed) != nil {
+            do {
+                let resolved = try await GitHubSourceResolver.resolve(trimmed)
+                GitHubSourceResolver.remember(trimmed, resolved)
+                if !repoSources.contains(trimmed) {
+                    repoSources.append(trimmed)
+                    persistRepoSources()
+                }
+                lastError = nil
+                return true
+            } catch {
+                lastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                return false
+            }
+        }
+
         guard let url = URL(string: trimmed), url.host != nil else {
             lastError = MarketError.badSourceURL.errorDescription
             return false
@@ -199,7 +253,16 @@ final class PluginMarketplace: ObservableObject {
         guard !sources.contains(url) else { return true }
         sources.append(url)
         persistSources()
+        lastError = nil
         return true
+    }
+
+    /// Remove a repository source (and its cached resolution).
+    func removeRepoSource(_ raw: String) {
+        repoSources.removeAll { $0 == raw }
+        GitHubSourceResolver.forget(raw)
+        sourceErrors[Self.repoDisplayURL(raw)] = nil
+        persistRepoSources()
     }
 
     func removeSource(_ url: URL) {
@@ -232,8 +295,33 @@ final class PluginMarketplace: ObservableObject {
                     ?? error.localizedDescription
             }
         }
+
+        // [T-plugin-marketplace-github] Repositories. One resolution yields
+        // either catalogue URLs or the plugin folders found in the tree; both
+        // end up in the same merged list.
+        for repo in repoSources {
+            let key = Self.repoDisplayURL(repo)
+            do {
+                let resolved = try await GitHubSourceResolver.resolve(repo)
+                var entries = resolved.entries
+                for url in resolved.catalogueURLs {
+                    entries.append(contentsOf: try await fetchCatalog(from: url).plugins)
+                }
+                if entries.isEmpty {
+                    throw GitHubSourceError.noPlugins(resolved.slug)
+                }
+                for entry in entries where seen.insert(entry.id).inserted {
+                    merged.append(entry)
+                }
+            } catch {
+                sourceErrors[key] = (error as? LocalizedError)?.errorDescription
+                    ?? error.localizedDescription
+            }
+        }
         entries = merged.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        if merged.isEmpty, let first = sourceErrors.values.first, sourceErrors.count == sources.count {
+        if merged.isEmpty, let first = sourceErrors.values.first,
+           sourceErrors.count == sources.count + repoSources.count,
+           !sourceErrors.isEmpty {
             lastError = first
         }
     }
@@ -295,9 +383,15 @@ final class PluginMarketplace: ObservableObject {
                 throw MarketError.checksumMismatch(expected: expected, actual: actual)
             }
         }
-        let installed = try store.install(downloadedArchive: data)
+        let installed = try store.install(downloadedArchive: data, subdirectory: entry.subdirectory)
         // The archive may disagree with the row the user clicked.
-        guard installed.manifest.id == entry.id else {
+        //
+        // [T-plugin-marketplace-github] An entry DISCOVERED in a repository is
+        // named after its folder and downloads the whole repository, so its id
+        // is a location, not a promise; only a declared catalogue entry can
+        // promise an exact manifest id.
+        let declaredID = entry.downloadURL.host?.lowercased() != "codeload.github.com"
+        if declaredID, installed.manifest.id != entry.id {
             try? store.remove(id: installed.manifest.id)
             throw MarketError.idMismatch(expected: entry.id, found: installed.manifest.id)
         }

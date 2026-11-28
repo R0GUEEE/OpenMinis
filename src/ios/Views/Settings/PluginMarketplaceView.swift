@@ -50,7 +50,7 @@ struct PluginMarketplaceView: View {
     var body: some View {
         NavigationStack {
             List {
-                if market.sources.isEmpty {
+                if market.sources.isEmpty && market.repoSources.isEmpty {
                     emptySourcesSection
                 }
                 if !market.sourceErrors.isEmpty {
@@ -93,7 +93,7 @@ struct PluginMarketplaceView: View {
                             Image(systemName: "arrow.clockwise")
                         }
                     }
-                    .disabled(market.sources.isEmpty || market.isLoading)
+                    .disabled((market.sources.isEmpty && market.repoSources.isEmpty) || market.isLoading)
                     .accessibilityLabel(Text(AppLocalized("Refresh catalogue")))
                 }
             }
@@ -102,22 +102,26 @@ struct PluginMarketplaceView: View {
             } message: {
                 if let message { Text(message) }
             }
-            .alert(AppLocalized("Add a catalogue"), isPresented: $showAddSource) {
+            .alert(AppLocalized("Add a source"), isPresented: $showAddSource) {
                 TextField("https://example.com/plugins.json", text: $sourceDraft)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
                 Button(AppLocalized("Add")) {
-                    if market.addSource(sourceDraft) {
-                        sourceDraft = ""
-                        Task { await market.refresh() }
-                    } else {
-                        addSourceError = market.lastError
+                    let draft = sourceDraft
+                    Task { @MainActor in
+                        if await market.addSource(draft) {
+                            sourceDraft = ""
+                            addSourceError = nil
+                            await market.refresh()
+                        } else {
+                            addSourceError = market.lastError
+                        }
                     }
                 }
                 Button(AppLocalized("Cancel"), role: .cancel) { sourceDraft = "" }
             } message: {
-                Text(addSourceError ?? AppLocalized("A JSON file listing plugins. See the Plugins documentation for the format."))
+                Text(addSourceError ?? AppLocalized("A JSON catalogue URL, or a GitHub repository — github.com/<owner>/<repo>, a /tree/<branch>/<folder> directory, or a catalogue file. A repository without a catalogue is scanned for folders that contain a plugin.json."))
             }
             .alert(AppLocalized("Install from URL"), isPresented: $showDirect) {
                 TextField("https://…/plugin.zip", text: $directDraft)
@@ -130,7 +134,7 @@ struct PluginMarketplaceView: View {
                 Text(AppLocalized("A .zip, or a github.com/<owner>/<repo> address."))
             }
             .task {
-                if market.sources.isEmpty == false, market.entries.isEmpty {
+                if market.entries.isEmpty, !(market.sources.isEmpty && market.repoSources.isEmpty) {
                     await market.refresh()
                 }
             }
@@ -144,7 +148,7 @@ struct PluginMarketplaceView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Label(AppLocalized("No catalogue yet"), systemImage: "storefront")
                     .font(.body.weight(.medium))
-                Text(AppLocalized("A marketplace is just a JSON file of plugins. Add one below, or install a plugin straight from a GitHub repo or a .zip URL."))
+                Text(AppLocalized("Add a JSON catalogue, or a GitHub repository and every plugin it contains is listed. A single plugin can also be installed straight from a repo or .zip URL."))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -183,6 +187,35 @@ struct PluginMarketplaceView: View {
 
     private var sourcesSection: some View {
         Section {
+            // [T-plugin-marketplace-github] Repositories first: pasting a repo
+            // address is the common case, a JSON catalogue the specialised one.
+            ForEach(market.repoSources, id: \.self) { repo in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label {
+                            Text(verbatim: repo)
+                                .font(.footnote.weight(.medium))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        } icon: {
+                            Image(systemName: "chevron.left.forwardslash.chevron.right")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(AppLocalized("GitHub repository"))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(role: .destructive) {
+                        market.removeRepoSource(repo)
+                    } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(Text(AppLocalized("Remove source")))
+                }
+            }
             ForEach(market.sources, id: \.self) { url in
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -209,7 +242,7 @@ struct PluginMarketplaceView: View {
                 addSourceError = nil
                 showAddSource = true
             } label: {
-                Label(AppLocalized("Add Catalogue…"), systemImage: "plus")
+                Label(AppLocalized("Add Source…"), systemImage: "plus")
             }
         } header: {
             Text(AppLocalized("Catalogue sources"))
