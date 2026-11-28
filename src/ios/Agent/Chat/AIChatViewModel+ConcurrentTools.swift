@@ -1049,16 +1049,32 @@ extension AIChatViewModel {
                 toolSuccess = helperResult.success
             }
 
+        case OpenCodeToolName.status, OpenCodeToolName.task:
+            // [T-opencode-native-server] Delegated to the local OpenCode
+            // server. Both tools answer in the result dialect (plain text +
+            // a success flag) instead of throwing, so a stopped server reads
+            // as "start it like this" rather than as a failed tool call.
+            let openCodeResult = await OpenCodeTools.run(name: tu.name, args: toolArgs)
+            toolOutput = openCodeResult.output
+            toolSuccess = openCodeResult.success
+            if msgIdx < messages.count, blockIdx < messages[msgIdx].blocks.count {
+                messages[msgIdx].blocks[blockIdx].content = toolOutput
+            }
+
         default:
             // [T-agent-plugins] A tool contributed by an installed plugin.
             // Resolve at call time: a plugin removed while the turn was in
             // flight must not run, even though its schema was in the request.
             if let pluginTool = PluginStore.resolveTool(named: tu.name) {
+                // [T-plugins-v2] The plugin's declared env and the user's
+                // setting values travel with the call; the manifest layer
+                // guarantees they stay out of the MINIS_ namespace.
                 let run = await PluginToolRunner.run(
                     pluginId: pluginTool.pluginId,
                     linuxDirectory: pluginTool.linuxDirectory,
                     tool: pluginTool.tool,
-                    argumentsJSON: argsJson
+                    argumentsJSON: argsJson,
+                    extraEnvironment: PluginStore.environment(for: pluginTool.pluginId)
                 )
                 toolOutput = run.output
                 toolSuccess = run.success

@@ -33,6 +33,8 @@ private enum SettingsDestination: Hashable {
     case about
     case permissions
     case environments
+    // [T-advanced-developer] Advanced app + Linux container configuration.
+    case advancedDeveloper
     // [T-mcp-oauth-deeplink]
     case mcpIntegrations
     case mcpServerDetail(serverId: String)
@@ -333,6 +335,20 @@ struct SettingsSheet: View {
                     }
                 }
 
+                Section("Advanced") {
+                    NavigationLink(value: SettingsDestination.advancedDeveloper) {
+                        Label {
+                            Text("Advanced Developer")
+                        } icon: {
+                            Image(systemName: "hammer.fill")
+                                .font(.system(size: 9))
+                                .foregroundStyle(.white)
+                                .frame(width: 21, height: 21)
+                                .background(.indigo, in: Circle())
+                        }
+                    }
+                }
+
                 Section("Logs") {
                     NavigationLink {
                         LogManagementView()
@@ -453,6 +469,8 @@ struct SettingsSheet: View {
                     EnvironmentVariablesView()
                 case .permissions:
                     OffloadPermissionSettingsView()
+                case .advancedDeveloper:
+                    AdvancedDeveloperSettingsView()
                 // [T-mcp-oauth-deeplink] Detail = the list view told to open
                 // the server's edit sheet on appear; a deleted/unknown server
                 // just lands on the list (no crash, sensible fallback).

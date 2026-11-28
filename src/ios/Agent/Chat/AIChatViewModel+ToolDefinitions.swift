@@ -260,6 +260,13 @@ extension AIChatViewModel {
         // collide with a built-in.
         tools.append(contentsOf: PluginStore.toolDefinitions())
 
+        // [T-opencode-native-server] Local OpenCode server tools. Registered
+        // only while the service is enabled: advertising a tool whose backend
+        // is off just burns a turn discovering that.
+        if OpenCodeServerManager.shared.isEnabled {
+            tools.append(contentsOf: OpenCodeTools.definitions())
+        }
+
         return tools
     }
 
