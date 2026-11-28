@@ -24,6 +24,11 @@ on:
       - '**/*.xcworkspace/**'
       - 'deps/**'
 
+# Supersede older builds of the same branch or pull request.
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-ipa:
     runs-on: macos-15
