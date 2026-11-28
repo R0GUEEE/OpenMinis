@@ -429,6 +429,9 @@ struct ContentView: View {
     @State var showSearchBar = false
     var isSearching: Bool { showSearchBar && !searchText.isEmpty }
     @State var searchText = ""
+    /// [T-chat-list-search-mode] Quick Filter (titles + last message) vs Full
+    /// Text (every message). Long-press the search button to change it.
+    @AppStorage(ChatSearchMode.defaultsKey) var chatSearchModeRaw = ChatSearchMode.full.rawValue
     /// Session IDs that matched the current search query (nil = no active filter).
     @State var searchMatchedIds: Set<String>?
     /// Per-session matched-content snippet for sessions whose match was on
@@ -454,6 +457,10 @@ struct ContentView: View {
     /// The query as the search ran it — the rows highlight this, so a
     /// trailing space in the field does not stop the highlight.
     var searchQuery: String { searchText.trimmingCharacters(in: .whitespaces) }
+
+    var chatSearchMode: ChatSearchMode {
+        ChatSearchMode(rawValue: chatSearchModeRaw) ?? .full
+    }
 
     /// Width threshold below which the layout collapses to single-column (iPhone-style).
     private let compactThreshold: CGFloat = 700

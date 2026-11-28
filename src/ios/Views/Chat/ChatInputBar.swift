@@ -1328,6 +1328,10 @@ class PastableUITextView: UITextView, UIDropInteractionDelegate {
     override var keyCommands: [UIKeyCommand]? {
         // Return (no modifiers) → send message (hardware keyboard only)
         let send = UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(handleReturnKey))
+        // [T-ios-ctrl-enter] Ctrl+Return does exactly what Return does, so a
+        // hardware-keyboard user keeps the same send/newline setting (and keeps
+        // Cmd+Return free for the system's own default action).
+        let ctrlSend = UIKeyCommand(input: "\r", modifierFlags: .control, action: #selector(handleReturnKey))
         // Shift+Return → insert newline
         let newline = UIKeyCommand(input: "\r", modifierFlags: .shift, action: #selector(handleShiftReturnKey))
         // Arrow keys for slash menu navigation
@@ -1338,7 +1342,7 @@ class PastableUITextView: UITextView, UIDropInteractionDelegate {
         // Tab for slash menu autocomplete
         let tab = UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(handleTab))
         tab.wantsPriorityOverSystemBehavior = true
-        return [send, newline, up, down, tab]
+        return [send, ctrlSend, newline, up, down, tab]
     }
 
     @objc private func handleReturnKey() {

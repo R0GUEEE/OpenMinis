@@ -356,6 +356,26 @@ extension ContentView {
                                 .foregroundStyle(Color(UIColor.label))
                         }
                             .modifier(FABGlassMorphID(namespace: fabGlassNamespace))
+                            // [T-chat-list-search-mode] Long press picks how the
+                            // field searches. Remembered across launches, and
+                            // the open-search command is repeated here so the
+                            // menu is not a dead end for someone who just wants
+                            // the field.
+                            .contextMenu {
+                                Picker(AppLocalized("Search chats by"),
+                                       selection: $chatSearchModeRaw) {
+                                    ForEach(ChatSearchMode.allCases) { mode in
+                                        Label(mode.label, systemImage: mode.symbol)
+                                            .tag(mode.rawValue)
+                                    }
+                                }
+                                Divider()
+                                Button { [fabActions] in
+                                    fabActions.send(.openSearch)
+                                } label: {
+                                    Label(AppLocalized("Search"), systemImage: "magnifyingglass")
+                                }
+                            }
                     }
                     .transition(.asymmetric(
                         insertion: .scale(scale: 0.85, anchor: fabOnLeft ? .leading : .trailing).combined(with: .opacity),

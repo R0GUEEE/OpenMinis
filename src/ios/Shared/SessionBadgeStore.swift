@@ -412,6 +412,23 @@ final class SessionBadgeStore: ObservableObject {
     }
 
     /// Remove a session's entire queue (e.g. when the session is deleted).
+    /// [T-ios-mark-all-read] Drop the `.unread` badge from every session.
+    ///
+    /// A burst of finished background tasks used to require opening each chat
+    /// to clear its red dot. Only `.unread` is removed: `.paused` means the
+    /// agent really is suspended and still needs the user, so clearing that
+    /// would hide work that has to be resumed.
+    func markAllRead() {
+        let affected = badgeStates.compactMap { sessionId, states in
+            states.contains(.unread) ? sessionId : nil
+        }
+        guard !affected.isEmpty else { return }
+        for sessionId in affected {
+            remove(.unread, for: sessionId)
+        }
+        logger.info("[T-ios-mark-all-read] cleared unread on \(affected.count) session(s)")
+    }
+
     func clearAll(for sessionId: String) {
         guard badgeStates[sessionId] != nil else { return }
         badgeStates.removeValue(forKey: sessionId)

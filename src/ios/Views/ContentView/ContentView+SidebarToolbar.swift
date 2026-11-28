@@ -383,6 +383,15 @@ extension ContentView {
                         Label("Rootfs Management", systemImage: "externaldrive")
                     }
                     Divider()
+                    // [T-ios-mark-all-read] One action for a burst of finished
+                    // background tasks; does not touch `.paused` badges.
+                    Button {
+                        SessionBadgeStore.shared.markAllRead()
+                        refreshSessionList()
+                    } label: {
+                        Label("Mark All as Read", systemImage: "envelope.open")
+                    }
+                    Divider()
                     Button {
                         activeToolSheet = .browser
                     } label: {

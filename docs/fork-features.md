@@ -1,6 +1,6 @@
 # Fork additions (iOS)
 
-This fork adds twenty things on top of upstream OpenMinis. All of them are iOS-first;
+This fork adds twenty-one things on top of upstream OpenMinis. All of them are iOS-first;
 the Android tree is untouched.
 
 ## 1. Agent plugins  `[T-agent-plugins]`
@@ -550,3 +550,25 @@ named after its folder, so its id is a location, not a promise — only entries
 that came from a declared catalogue are checked against the installed manifest's
 id, and an entry installed from a repository archive is reported with the id the
 manifest actually has.
+
+## 21. Nightly-port batch: list search mode, Mark All as Read, Ctrl+Return  `[T-chat-list-search-mode]` `[T-ios-mark-all-read]` `[T-ios-ctrl-enter]`
+
+Three items from the newest nightly notes that the public tree did not have:
+
+* **Two ways to search the chat list** — long-press the search button: *Quick
+  Filter* (titles and the last message preview, answered from memory, no debounce
+  and no database) or *Full Text Search* (every message, via `ChatStore`).
+  Persisted in `chatList.searchMode`, default Full Text, i.e. the old behaviour.
+  Both honour the existing keyword rules (multi-term OR) and still pull a
+  matching folder's members in with it.
+* **Mark All as Read** — the home toolbar menu clears the `.unread` badge on
+  every session at once. Only `.unread` is cleared: `.paused` means the agent
+  really is suspended and still needs resuming.
+* **Ctrl+Return** sends (or newlines) exactly as Return does, following the
+  Return-key setting, so a hardware keyboard user is not forced onto Cmd+Return.
+
+Not ported, and why: home-screen widgets and anonymous usage statistics need
+product decisions and surfaces this fork does not have; "every avatar is now
+round" contradicts `SoulIconSourceTests` (the fork deliberately moved to a
+rounded rect); the glass top bars and the compaction-Retry affordance are design
+and message-list work rather than a setting.
