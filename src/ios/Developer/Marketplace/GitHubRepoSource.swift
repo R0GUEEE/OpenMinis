@@ -183,7 +183,14 @@ enum GitHubSourceResolver {
             return resolved
         }
 
-        let branch = ref.branch ?? (try await defaultBranch(slug: ref.slug))
+        // `??`'s right-hand side is an autoclosure: it cannot be async or
+        // throwing, so the branch is resolved explicitly.
+        let branch: String
+        if let explicit = ref.branch {
+            branch = explicit
+        } else {
+            branch = try await defaultBranch(slug: ref.slug)
+        }
 
         // 2. A catalogue under a conventional name at the URL's directory.
         let prefix = ref.path.map { $0.hasSuffix("/") ? $0 : $0 + "/" } ?? ""
