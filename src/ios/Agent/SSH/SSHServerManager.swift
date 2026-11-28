@@ -134,13 +134,8 @@ final class SSHServerManager: ObservableObject {
     }
 
     func setAllowEmptyPassword(_ enabled: Bool) {
-        guard enabled != allowEmptyPassword else { return }
-        allowEmptyPassword = enabled
-        if enabled {
-            // Empty passwords are only meaningful with password auth on.
-            passwordAuthentication = true
-        }
-        applyAndRestart(reason: "empty-password policy changed")
+        allowEmptyPassword = false
+        if !enabled { applyAndRestart(reason: "empty-password policy disabled") }
     }
 
     func setPermitRootLogin(_ enabled: Bool) {
@@ -161,7 +156,7 @@ final class SSHServerManager: ObservableObject {
     /// Generated on first use and kept in the Keychain so a rootfs reset
     /// re-applies the same one.
     var password: String {
-        if let stored = SSHPasswordKeychain.load() { return stored }
+        if let stored = SSHPasswordKeychain.load(), !stored.isEmpty { return stored }
         let generated = Self.makePassword()
         SSHPasswordKeychain.save(generated)
         return generated
@@ -183,13 +178,13 @@ final class SSHServerManager: ObservableObject {
     /// `root:password` line handed to chpasswd (newlines).
     @discardableResult
     func setPassword(_ newValue: String) -> Bool {
-        guard !newValue.contains("\n"), !newValue.contains("\r") else { return false }
+        guard !newValue.isEmpty, !newValue.contains("\n"), !newValue.contains("\r") else { return false }
         SSHPasswordKeychain.save(newValue)
         // An empty password requires PermitEmptyPasswords yes; a real one
         // must turn it off or sshd would keep accepting the old empty login.
-        allowEmptyPassword = newValue.isEmpty
+        allowEmptyPassword = false
         passwordAuthentication = true
-        applyAndRestart(reason: newValue.isEmpty ? "password cleared" : "password changed")
+        applyAndRestart(reason: "password changed")
         return true
     }
 
@@ -248,7 +243,7 @@ final class SSHServerManager: ObservableObject {
     private func apply(parsed: SSHDConfigFile) {
         if let p = parsed.port, (1...65535).contains(p) { port = p }
         if let v = parsed.passwordAuthentication { passwordAuthentication = v }
-        if let v = parsed.permitEmptyPasswords { allowEmptyPassword = v }
+        allowEmptyPassword = false
         if let v = parsed.permitRootLogin { permitRootLogin = v }
         UserDefaults.standard.set(port, forKey: Self.portKey)
     }
@@ -591,7 +586,7 @@ final class SSHServerManager: ObservableObject {
         // entry and PermitEmptyPasswords yes lets sshd accept it.
         let passwordSetup: String
         if settings.password.isEmpty {
-            passwordSetup = "passwd -d root >/dev/null 2>&1 || true"
+            return SetupOutcome(error: "Empty SSH passwords are not supported.")
         } else {
             passwordSetup = "printf '%s\\n' \(shellQuote("root:\(settings.password)")) | chpasswd"
         }
@@ -846,7 +841,7 @@ struct SSHDConfigFile: Equatable, Sendable {
         AddressFamily any
         PermitRootLogin \(permitRootLogin ? "yes" : "no")
         PasswordAuthentication \(passwordAuthentication ? "yes" : "no")
-        PermitEmptyPasswords \(allowEmptyPassword ? "yes" : "no")
+        PermitEmptyPasswords no
         KbdInteractiveAuthentication no
         PubkeyAuthentication yes
         AuthorizedKeysFile .ssh/authorized_keys
