@@ -53,6 +53,7 @@ struct PluginMarketplaceEntry: Identifiable, Codable, Equatable {
         case id, name, version, description, author, homepage
         case downloadURL = "download_url"
         case sha256, minAppVersion = "min_app_version", tags, subdirectory
+        case camelDownloadURL = "downloadURL", camelMinAppVersion = "minAppVersion"
     }
 
     /// Accepts the snake_case keys a static JSON file is likely to use as well
@@ -65,16 +66,31 @@ struct PluginMarketplaceEntry: Identifiable, Codable, Equatable {
         description = try c.decodeIfPresent(String.self, forKey: .description)
         author = try c.decodeIfPresent(String.self, forKey: .author)
         homepage = try c.decodeIfPresent(String.self, forKey: .homepage)
-        let rawDownload = try c.decode(String.self, forKey: .downloadURL)
+        let rawDownload = try c.decodeIfPresent(String.self, forKey: .downloadURL) ?? c.decode(String.self, forKey: .camelDownloadURL)
         guard let url = URL(string: rawDownload), url.scheme?.lowercased() == "https" else {
             throw DecodingError.dataCorruptedError(forKey: .downloadURL, in: c,
                                                    debugDescription: "download_url must be an https URL")
         }
         downloadURL = url
         sha256 = try c.decodeIfPresent(String.self, forKey: .sha256)?.lowercased()
-        minAppVersion = try c.decodeIfPresent(String.self, forKey: .minAppVersion)
+        minAppVersion = try c.decodeIfPresent(String.self, forKey: .minAppVersion) ?? c.decodeIfPresent(String.self, forKey: .camelMinAppVersion)
         tags = try c.decodeIfPresent([String].self, forKey: .tags)
         subdirectory = try c.decodeIfPresent(String.self, forKey: .subdirectory)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(version, forKey: .version)
+        try c.encodeIfPresent(description, forKey: .description)
+        try c.encodeIfPresent(author, forKey: .author)
+        try c.encodeIfPresent(homepage, forKey: .homepage)
+        try c.encode(downloadURL.absoluteString, forKey: .downloadURL)
+        try c.encodeIfPresent(sha256, forKey: .sha256)
+        try c.encodeIfPresent(minAppVersion, forKey: .minAppVersion)
+        try c.encodeIfPresent(tags, forKey: .tags)
+        try c.encodeIfPresent(subdirectory, forKey: .subdirectory)
     }
 
     init(id: String, name: String, version: String, description: String? = nil, author: String? = nil,
