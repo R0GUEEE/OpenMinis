@@ -37,6 +37,9 @@
 //
 
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 // MARK: - Entry
 
@@ -79,12 +82,18 @@ struct SkillMarketplaceEntry: Identifiable, Codable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let rawName = try c.decodeIfPresent(String.self, forKey: .name)
-        let rawURL = (try? c.decodeIfPresent(String.self, forKey: .url))
-            ?? (try? c.decodeIfPresent(String.self, forKey: .skillURL))
-            ?? (try? c.decodeIfPresent(String.self, forKey: .skill_url))
-            ?? (try? c.decodeIfPresent(String.self, forKey: .downloadURL))
-            ?? (try? c.decodeIfPresent(String.self, forKey: .download_url))
-        guard let urlString = rawURL, let url = URL(string: urlString), url.host != nil else {
+        // Key-name variants are tried one at a time on purpose: a single `??`
+        // chain of five `try?` calls made this initializer expensive enough for
+        // the type checker to give up ("unable to type-check in reasonable
+        // time"), which is a build failure, not a warning.
+        var urlString: String?
+        for key in [CodingKeys.url, .skillURL, .skill_url, .downloadURL, .download_url] {
+            if let value = try? c.decodeIfPresent(String.self, forKey: key) {
+                urlString = value
+                break
+            }
+        }
+        guard let urlString, let url = URL(string: urlString), url.host != nil else {
             throw DecodingError.dataCorruptedError(forKey: .url, in: c,
                                                    debugDescription: "An entry has no usable url.")
         }

@@ -131,7 +131,8 @@ final class OpenCodeServerManager: ObservableObject {
                 self.status = .stopped
                 self.logger.info("[T-opencode-native-server] CLI installed at \(path)")
                 if self.isEnabled { self.startIfEnabled(reason: "after install") }
-            case .failure(let message):
+            case .failure(let failure):
+                let message = failure.errorDescription ?? AppLocalized("Installing the OpenCode CLI failed.")
                 self.status = .failed(message)
                 self.lastError = message
             }
@@ -380,9 +381,16 @@ final class OpenCodeServerManager: ObservableObject {
             : AppLocalized("The OpenCode server did not answer:\n\(tail)"))
     }
 
-    nonisolated static func installCLIBlocking() -> Result<String, String> {
+    /// Failure carrier for the installer. `Result`'s failure type must conform
+    /// to `Error`, and a bare String does not.
+    struct InstallError: LocalizedError {
+        var message: String
+        var errorDescription: String? { message }
+    }
+
+    nonisolated static func installCLIBlocking() -> Result<String, InstallError> {
         guard ISHKernel.shared.isBooted else {
-            return .failure(AppLocalized("The Shell Container is not running yet."))
+            return .failure(InstallError(message: AppLocalized("The Shell Container is not running yet.")))
         }
         let script = """
         set -e
@@ -410,7 +418,7 @@ final class OpenCodeServerManager: ObservableObject {
         }
         let tail = (result.output + "\n" + result.errorOutput)
             .split(separator: "\n").suffix(6).joined(separator: "\n")
-        return .failure(AppLocalized("Installing the OpenCode CLI failed:\n\(tail)"))
+        return .failure(InstallError(message: AppLocalized("Installing the OpenCode CLI failed:\n\(tail)")))
     }
 
     /// Ask the local API who it is. `/api/info` is public (no auth) on the
