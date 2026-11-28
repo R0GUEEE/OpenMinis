@@ -265,6 +265,10 @@ extension AIChatViewModel {
         let wasEmpty = block.content.isEmpty
         if block.content != text {
             block.cachedAttributedString = nil
+            block.cachedMarkdown = nil
+        } else if parsedMarkdown != nil {
+            // A replacement parse may change the rendered representation.
+            block.cachedAttributedString = nil
         }
         block.content = text
         if let parsedMarkdown {
