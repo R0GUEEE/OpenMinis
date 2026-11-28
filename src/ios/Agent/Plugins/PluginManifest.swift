@@ -13,10 +13,11 @@
 //          plugin.json          required
 //          ...                  anything the commands need (scripts, assets)
 //
-//  plugin.json:
+//  plugin.json (schemaVersion 2; 1 is still accepted and means "no env,
+//  no settings"):
 //
 //      {
-//        "schemaVersion": 1,
+//        "schemaVersion": 2,
 //        "id": "com.example.weather",
 //        "name": "Weather",
 //        "version": "1.0.0",
@@ -24,6 +25,16 @@
 //        "author": "Example",
 //        "homepage": "https://example.com",
 //        "minAppVersion": "1.15",
+//        "env": { "WEATHER_UNITS": "metric" },
+//        "settings": [
+//          {
+//            "key": "API_KEY",
+//            "title": "API key",
+//            "description": "From example.com/settings.",
+//            "default": "",
+//            "secret": true
+//          }
+//        ],
 //        "tools": [
 //          {
 //            "name": "weather_forecast",
@@ -41,6 +52,16 @@
 //  The guest path of the plugin's own directory is handed to the command as
 //  MINIS_PLUGIN_DIR and is also the working directory, so `python3 forecast.py`
 //  works without absolute paths.
+//
+//  [T-plugins-v2] Two additions over schema 1:
+//    • `env`      — literal KEY=vALUE pairs exported to every tool command.
+//    • `settings` — values the USER fills in from the plugin's detail screen
+//                   (API keys and the like). Each one is exported as
+//                   MINIS_SETTING_<KEY>, and the unresolved key is also
+//                   exported as MINIS_SETTING_<KEY>_UNRESOLVED=1 so a command
+//                   can say "configure this in Settings" instead of failing
+//                   with a blank string. Values live in UserDefaults, never in
+//                   plugin.json, so a git-installed plugin never carries them.
 //
 
 import Foundation
@@ -79,6 +100,26 @@ struct PluginToolSpec: Equatable, Sendable, Identifiable {
     var id: String { name }
 }
 
+/// One user-editable value a plugin declares (schemaVersion 2).
+///
+/// The value is stored per plugin in UserDefaults under
+/// `minis.plugins.settings.<plugin-id>` and exported to every tool command as
+/// `MINIS_SETTING_<key>`. `secret` only affects presentation (SecureField and
+/// no echo in the detail screen); everything in the container is readable by
+/// the model either way, which the UI says out loud.
+struct PluginSettingSpec: Equatable, Sendable, Identifiable {
+    var key: String
+    var title: String
+    var description: String
+    var defaultValue: String
+    var isSecret: Bool
+
+    var id: String { key }
+
+    /// Name the value is exported under.
+    var variableName: String { "MINIS_SETTING_\(key)" }
+}
+
 /// A parsed plugin.json. Validation lives in `PluginManifest.parse`, so a
 /// store only ever holds manifests that passed it.
 struct PluginManifest: Equatable, Sendable {
@@ -91,6 +132,10 @@ struct PluginManifest: Equatable, Sendable {
     var homepage: String?
     var minAppVersion: String?
     var tools: [PluginToolSpec]
+    /// Literal variables exported to every tool command (schemaVersion 2).
+    var env: [String: String] = [:]
+    /// Values the user fills in (schemaVersion 2).
+    var settings: [PluginSettingSpec] = []
 
     /// Names the app already uses for its own tools. A plugin may not shadow
     /// one: the agent's dispatch switch would keep calling the built-in and
@@ -104,6 +149,13 @@ struct PluginManifest: Equatable, Sendable {
     static let maxTools = 64
     static let maxCommandLength = 8_000
     static let maxDescriptionLength = 1_024
+    /// [T-plugins-v2] Bounds on the declared environment. A manifest is
+    /// untrusted input; these keep a hostile one from turning every tool call
+    /// into a megabyte of exports or exhausting the per-process env limit.
+    static let maxEnvVariables = 32
+    static let maxEnvValueLength = 4_096
+    static let maxSettings = 24
+    static let maxSettingDefaultLength = 4_096
 
     enum ManifestError: LocalizedError, Equatable {
         case notAnObject
@@ -126,7 +178,7 @@ struct PluginManifest: Equatable, Sendable {
             case .duplicateTool(let n):
                 return "Tool “\(n)” is declared more than once."
             case .unsupportedSchemaVersion(let v):
-                return "Unsupported plugin schemaVersion \(v). This build understands version 1."
+                return "Unsupported plugin schemaVersion \(v). This build understands versions 1 and 2."
             }
         }
     }
@@ -147,7 +199,7 @@ struct PluginManifest: Equatable, Sendable {
 
     static func parse(dict: [String: Any]) throws -> PluginManifest {
         let schemaVersion = int(dict, "schemaVersion", "schema_version") ?? 1
-        guard schemaVersion == 1 else {
+        guard (1...2).contains(schemaVersion) else {
             throw ManifestError.unsupportedSchemaVersion(schemaVersion)
         }
 
@@ -193,6 +245,9 @@ struct PluginManifest: Equatable, Sendable {
             tools.append(tool)
         }
 
+        let env = try parseEnv(dict["env"])
+        let settings = try parseSettings(dict["settings"], env: env)
+
         return PluginManifest(
             schemaVersion: schemaVersion,
             id: id,
@@ -202,8 +257,91 @@ struct PluginManifest: Equatable, Sendable {
             author: author,
             homepage: homepage,
             minAppVersion: minAppVersion,
-            tools: tools
+            tools: tools,
+            env: env,
+            settings: settings
         )
+    }
+
+    /// [T-plugins-v2] `env`: literal KEY=VALUE pairs exported to every tool
+    /// command. Rejected rather than sanitised when malformed, so a typo in a
+    /// name never becomes a silently-dropped variable.
+    private static func parseEnv(_ raw: Any?) throws -> [String: String] {
+        guard let raw else { return [:] }
+        guard let dict = raw as? [String: Any] else {
+            throw ManifestError.invalidField("env", "must be an object of string values")
+        }
+        guard dict.count <= maxEnvVariables else {
+            throw ManifestError.invalidField("env", "at most \(maxEnvVariables) variables")
+        }
+        var env: [String: String] = [:]
+        for (key, value) in dict {
+            guard key.range(of: #"^[A-Za-z_][A-Za-z0-9_]{0,63}$"#, options: .regularExpression) != nil else {
+                throw ManifestError.invalidField("env", "“\(key)” is not a valid variable name")
+            }
+            // The runner owns the MINIS_ namespace (MINIS_TOOL_ARGS etc.); a
+            // manifest that could write there would be able to forge another
+            // plugin's identity or its arguments.
+            guard !key.hasPrefix("MINIS_") else {
+                throw ManifestError.invalidField("env", "“\(key)” uses the reserved MINIS_ prefix")
+            }
+            guard let stringValue = value as? String else {
+                throw ManifestError.invalidField("env.\(key)", "must be a string")
+            }
+            guard stringValue.count <= maxEnvValueLength else {
+                throw ManifestError.invalidField("env.\(key)", "longer than \(maxEnvValueLength) characters")
+            }
+            guard !stringValue.contains("\n"), !stringValue.contains("\r"), !stringValue.contains("\u{0}") else {
+                throw ManifestError.invalidField("env.\(key)", "must not contain newlines or NUL")
+            }
+            env[key] = stringValue
+        }
+        return env
+    }
+
+    /// [T-plugins-v2] `settings`: user-supplied values. Defaults are what the
+    /// detail screen shows before the user edits anything; the stored value
+    /// always wins, and an empty stored value is meaningful (it un-sets a
+    /// default on purpose).
+    private static func parseSettings(_ raw: Any?, env: [String: String]) throws -> [PluginSettingSpec] {
+        guard let raw else { return [] }
+        guard let array = raw as? [[String: Any]] else {
+            throw ManifestError.invalidField("settings", "must be an array of setting objects")
+        }
+        guard array.count <= maxSettings else {
+            throw ManifestError.invalidField("settings", "at most \(maxSettings) settings")
+        }
+        var settings: [PluginSettingSpec] = []
+        var seen = Set<String>()
+        for entry in array {
+            let key = try requiredString(entry, "key")
+            guard key.range(of: #"^[A-Za-z][A-Za-z0-9_]{0,63}$"#, options: .regularExpression) != nil else {
+                throw ManifestError.invalidField("settings[].key", "“\(key)” must start with a letter and contain only letters, digits or “_”")
+            }
+            guard seen.insert(key).inserted else {
+                throw ManifestError.invalidField("settings[].key", "“\(key)” is declared more than once")
+            }
+            guard env["MINIS_SETTING_\(key)"] == nil else {
+                throw ManifestError.invalidField("settings[].key", "“\(key)” collides with the same name in env")
+            }
+            let title = (string(entry, "title") ?? key).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty, title.count <= 80 else {
+                throw ManifestError.invalidField("settings[\(key)].title", "must be 1–80 characters")
+            }
+            let defaultRaw = string(entry, "default") ?? string(entry, "value") ?? ""
+            guard defaultRaw.count <= maxSettingDefaultLength else {
+                throw ManifestError.invalidField("settings[\(key)].default", "longer than \(maxSettingDefaultLength) characters")
+            }
+            let secret = (entry["secret"] as? Bool) ?? (entry["isSecret"] as? Bool) ?? false
+            settings.append(PluginSettingSpec(
+                key: key,
+                title: title,
+                description: string(entry, "description") ?? "",
+                defaultValue: defaultRaw,
+                isSecret: secret
+            ))
+        }
+        return settings
     }
 
     private static func parseTool(_ raw: [String: Any]) throws -> PluginToolSpec {

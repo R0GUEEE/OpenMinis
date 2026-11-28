@@ -326,6 +326,38 @@ struct PluginDetailView: View {
                 }
             }
 
+            if !plugin.manifest.settings.isEmpty {
+                Section {
+                    ForEach(plugin.manifest.settings) { spec in
+                        PluginSettingRow(pluginId: plugin.id, spec: spec)
+                    }
+                } header: {
+                    Text(AppLocalized("Settings"))
+                } footer: {
+                    Text(AppLocalized("Stored on this device and exported to the plugin's commands as $MINIS_SETTING_<KEY>. The agent runs those commands, so a value here is visible to the model — do not paste a credential you would not let the model read."))
+                }
+            }
+
+            if !plugin.manifest.env.isEmpty {
+                Section {
+                    ForEach(plugin.manifest.env.keys.sorted(), id: \.self) { key in
+                        LabeledContent {
+                            Text(verbatim: plugin.manifest.env[key] ?? "")
+                                .font(.caption.monospaced())
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        } label: {
+                            Text(verbatim: key)
+                                .font(.caption.monospaced())
+                        }
+                    }
+                } header: {
+                    Text(AppLocalized("Environment"))
+                } footer: {
+                    Text(AppLocalized("Declared by the plugin and exported to every tool command."))
+                }
+            }
+
             Section {
                 Button(role: .destructive) {
                     do {
@@ -350,5 +382,63 @@ struct PluginDetailView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
+    }
+}
+
+// MARK: - Setting row  [T-plugins-v2]
+
+/// One user-editable plugin setting. Bound straight at the store so a change
+/// survives leaving the screen without a "Save" affordance — the detail screen
+/// has no toolbar of its own and a lost API key would be invisible.
+private struct PluginSettingRow: View {
+    let pluginId: String
+    let spec: PluginSettingSpec
+
+    @ObservedObject private var store = PluginStore.shared
+
+    private var binding: Binding<String> {
+        Binding(
+            get: { PluginStore.storedSettings(for: pluginId)[spec.key] ?? spec.defaultValue },
+            set: { store.setSetting(spec.key, value: $0, for: pluginId) }
+        )
+    }
+
+    private var isDefault: Bool {
+        PluginStore.storedSettings(for: pluginId)[spec.key] == nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if spec.isSecret {
+                SecureField(spec.title, text: binding)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled(true)
+                    .font(.body.monospaced())
+            } else {
+                TextField(spec.title, text: binding)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled(true)
+                    .font(.body.monospaced())
+            }
+            if !spec.description.isEmpty {
+                Text(spec.description)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            HStack(spacing: 10) {
+                Text(verbatim: "$" + spec.variableName)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.tertiary)
+                Spacer(minLength: 0)
+                if !isDefault {
+                    Button(AppLocalized("Reset")) {
+                        store.resetSetting(spec.key, for: pluginId)
+                    }
+                    .font(.caption)
+                    .buttonStyle(.borderless)
+                }
+            }
+        }
+        .padding(.vertical, 2)
     }
 }

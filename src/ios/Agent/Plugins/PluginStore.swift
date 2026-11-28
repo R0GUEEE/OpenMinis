@@ -359,7 +359,82 @@ final class PluginStore: ObservableObject {
         guard fm.fileExists(atPath: destination.path) else { return }
         try fm.removeItem(at: destination)
         UserDefaults.standard.removeObject(forKey: Self.enabledKeyPrefix + id)
+        UserDefaults.standard.removeObject(forKey: Self.settingsKeyPrefix + id)
         reload()
+    }
+
+    // MARK: - Plugin settings (schemaVersion 2)  [T-plugins-v2]
+
+    /// UserDefaults map prefix for a plugin's setting values.
+    nonisolated private static let settingsKeyPrefix = "minis.plugins.settings."
+
+    /// Values the user has saved for `pluginId`'s declared settings. Empty
+    /// when nothing was saved yet (defaults then apply — see `resolvedSettings`).
+    nonisolated static func storedSettings(for pluginId: String) -> [String: String] {
+        UserDefaults.standard.dictionary(forKey: settingsKeyPrefix + pluginId) as? [String: String] ?? [:]
+    }
+
+    /// Declared defaults overlaid with the stored values.
+    nonisolated static func resolvedSettings(for pluginId: String, manifest: PluginManifest) -> [String: String] {
+        var values: [String: String] = [:]
+        for spec in manifest.settings {
+            values[spec.key] = spec.defaultValue
+        }
+        for (key, value) in storedSettings(for: pluginId) where values[key] != nil {
+            values[key] = value
+        }
+        return values
+    }
+
+    func setSetting(_ key: String, value: String, for pluginId: String) {
+        var stored = Self.storedSettings(for: pluginId)
+        stored[key] = value
+        UserDefaults.standard.set(stored, forKey: Self.settingsKeyPrefix + pluginId)
+        objectWillChange.send()
+        revision &+= 1
+    }
+
+    /// Drop one saved value so the manifest default applies again.
+    func resetSetting(_ key: String, for pluginId: String) {
+        var stored = Self.storedSettings(for: pluginId)
+        stored.removeValue(forKey: key)
+        UserDefaults.standard.set(stored, forKey: Self.settingsKeyPrefix + pluginId)
+        objectWillChange.send()
+        revision &+= 1
+    }
+
+    nonisolated static func manifest(for pluginId: String) -> PluginManifest? {
+        let url = AIChatViewModel.minisPluginsPersistentDir
+            .appendingPathComponent(pluginId, isDirectory: true)
+            .appendingPathComponent("plugin.json")
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? PluginManifest.parse(jsonData: data)
+    }
+
+    /// The complete environment a plugin's tool commands receive, as ordered
+    /// `KEY=VALUE` pairs (ordered so the generated shell script is stable and
+    /// diffable, which matters when debugging a plugin over SSH).
+    ///
+    /// Contents: the manifest's literal `env`, then one variable per declared
+    /// setting (`MINIS_SETTING_<key>`), and — for a setting the user has not
+    /// filled in and whose default is empty — the companion
+    /// `MINIS_SETTING_<key>_UNRESOLVED=1` so a command can fail with a useful
+    /// message instead of silently sending an empty API key.
+    nonisolated static func environment(for pluginId: String) -> [(key: String, value: String)] {
+        guard let manifest = manifest(for: pluginId) else { return [] }
+        var pairs: [(String, String)] = []
+        for key in manifest.env.keys.sorted() {
+            pairs.append((key, manifest.env[key] ?? ""))
+        }
+        let resolved = resolvedSettings(for: pluginId, manifest: manifest)
+        for spec in manifest.settings.sorted(by: { $0.key < $1.key }) {
+            let value = resolved[spec.key] ?? spec.defaultValue
+            pairs.append((spec.variableName, value))
+            if value.isEmpty {
+                pairs.append((spec.variableName + "_UNRESOLVED", "1"))
+            }
+        }
+        return pairs
     }
 
     // MARK: - Tool exposure

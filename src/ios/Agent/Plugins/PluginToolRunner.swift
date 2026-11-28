@@ -33,11 +33,18 @@ enum PluginToolRunner {
 
     /// Run `tool` for `pluginId`. Never throws: every failure is returned as a
     /// `Result` the model can read and recover from.
+    ///
+    /// [T-plugins-v2] `extraEnvironment` carries the plugin's declared `env`
+    /// and user settings (see `PluginStore.environment(for:)`). It is applied
+    /// AFTER the runner's own MINIS_* variables, and the manifest layer has
+    /// already refused any name in the MINIS_ namespace, so a plugin cannot
+    /// overwrite its own arguments.
     nonisolated static func run(
         pluginId: String,
         linuxDirectory: String,
         tool: PluginToolSpec,
-        argumentsJSON: String
+        argumentsJSON: String,
+        extraEnvironment: [(key: String, value: String)] = []
     ) async -> Result {
         guard ISHKernel.shared.isBooted else {
             return .failure("Error: the Shell Container is not running, so plugin “\(pluginId)” cannot run. Open the terminal once to boot it, then retry.")
@@ -49,14 +56,21 @@ enum PluginToolRunner {
             "\(AIChatViewModel.minisSharedLinuxDir)/.plugin-tmp/\($0.lastPathComponent)"
         }
 
+        // [T-plugins-env-export] These were plain assignments, which a POSIX
+        // shell does NOT pass to the `exec /bin/sh -c` child — so every plugin
+        // command saw an empty MINIS_TOOL_ARGS and the documented contract was
+        // a lie. `export` is what makes them visible to the command.
         var exports = [
-            "MINIS_PLUGIN_ID=\(shellQuote(pluginId))",
-            "MINIS_PLUGIN_DIR=\(shellQuote(linuxDirectory))",
-            "MINIS_TOOL_NAME=\(shellQuote(tool.name))",
-            "MINIS_TOOL_ARGS=\(shellQuote(argumentsJSON))",
+            environmentAssignment("MINIS_PLUGIN_ID", pluginId),
+            environmentAssignment("MINIS_PLUGIN_DIR", linuxDirectory),
+            environmentAssignment("MINIS_TOOL_NAME", tool.name),
+            environmentAssignment("MINIS_TOOL_ARGS", argumentsJSON),
         ]
         if let guestPath = argsFileGuestPath {
-            exports.append("MINIS_TOOL_ARGS_FILE=\(shellQuote(guestPath))")
+            exports.append(environmentAssignment("MINIS_TOOL_ARGS_FILE", guestPath))
+        }
+        for pair in extraEnvironment {
+            exports.append(environmentAssignment(pair.key, pair.value))
         }
         // `exec` so the timeout kills the command itself, not a wrapper shell
         // that would leave the real command orphaned.
@@ -91,6 +105,17 @@ enum PluginToolRunner {
     }
 
     // MARK: - Helpers
+
+    /// `export NAME='value'` — one exported variable per line.
+    ///
+    /// The name is validated where the manifest is parsed (or is one of the
+    /// runner's own constants), so only the value needs quoting. NUL is
+    /// stripped because a shell variable cannot hold it and `sh` would silently
+    /// truncate the assignment.
+    nonisolated private static func environmentAssignment(_ name: String, _ value: String) -> String {
+        let safeValue = value.replacingOccurrences(of: "\u{0}", with: "")
+        return "export \(name)=\(shellQuote(safeValue))"
+    }
 
     private static func writeArgumentsFile(_ json: String) -> URL? {
         let fm = FileManager.default

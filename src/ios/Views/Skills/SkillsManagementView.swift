@@ -29,6 +29,8 @@ struct SkillsManagementView: View {
     @ObservedObject private var store = SkillStore.shared
     @State private var showImportSheet = false
     @State private var showSkillsBrowser = false
+    /// [T-skill-marketplace] Catalogue browser (SkillMarketplaceView).
+    @State private var showSkillMarketplace = false
     @State private var searchQuery = ""
     /// Top toast shared by "Force iCloud Sync All" and "Copy Source URL".
     @State private var toastMessage: String?
@@ -147,6 +149,11 @@ struct SkillsManagementView: View {
                     } label: {
                         Label(AppLocalized("Minis Skills"), systemImage: "globe")
                     }
+                    Button {
+                        showSkillMarketplace = true
+                    } label: {
+                        Label(AppLocalized("Skill Marketplace"), systemImage: "square.grid.2x2")
+                    }
                     // Skill iCloud sync is wired through SyncV2; hide the
                     // force-sync entry entirely when the user has the
                     // feature off in Settings (no-op otherwise).
@@ -170,6 +177,9 @@ struct SkillsManagementView: View {
             store.reload()
         }) {
             MinisSkillsBrowserView()
+        }
+        .sheet(isPresented: $showSkillMarketplace) {
+            SkillMarketplaceView()
         }
         .overlay(alignment: .top) {
             if let msg = toastMessage {
