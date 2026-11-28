@@ -1,5 +1,5 @@
 // [T-ios-aojit] AOJIT: AOT images of the ARM64 JIT linked into the app,
-// switched from Rootfs Management (off by default).
+// switched from Rootfs Management (on by default; a stored choice wins).
 //
 //   [1] build-id probe: reads NT_GNU_BUILD_ID from a guest file's PT_NOTE
 //       (the port below is checked verbatim against AOJITSettingsView.swift).

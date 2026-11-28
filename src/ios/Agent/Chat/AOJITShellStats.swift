@@ -59,6 +59,8 @@ enum AOJITShellStats {
     }
 
     private static let lock = NSLock()
+    /// One drift warning per launch (the report is read on every command).
+    private static var reportedDrift = false
     private static var inFlight = 0
     private static var starts = 0
 
@@ -72,7 +74,19 @@ enum AOJITShellStats {
     /// Logged with AOJIT off too (`aot=off`): the baseline to compare with.
     static func begin() async -> Token? {
         let text = await report()
-        guard text.contains("images:") else { return nil }
+        // [T-aojit-report-drift] An empty report means "this build has no JIT
+        // runtime" and is expected. A NON-empty report that does not contain the
+        // markers we parse means jit_describe's wording changed, which silently
+        // turns every delta into 0 while the log still looks healthy. Say it
+        // once per launch instead of hiding it.
+        if !text.contains("images:") {
+            if !text.isEmpty, !Self.reportedDrift {
+                Self.reportedDrift = true
+                AppLogger(category: "AOJIT").warning(
+                    "[T-aojit-report-drift] runtime report is not in the known format; deltas will read 0: \(text.prefix(240))")
+            }
+            return nil
+        }
         let (others, startsNow) = lock.withLock { () -> (Int, Int) in
             let others = inFlight
             inFlight += 1

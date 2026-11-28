@@ -1150,16 +1150,38 @@ static void handle_process_exit(struct task *task, int code) {
     BOOL on = [self isAOJITEnabled];
     const char *cmd = on ? "on" : "off";
     int rc = jit_control(cmd, strlen(cmd));
-    NSLog(@"ISHKernel: [AOJIT] %s (rc=%d)", cmd, rc);
+    // [T-aojit-control-rc] A refused change used to look identical to an
+    // accepted one in the log, and the settings screen then showed a toggle that
+    // lied. The runtime's own state is what counts; say so plainly.
+    if (rc == 0) {
+        NSLog(@"ISHKernel: [AOJIT] %s accepted", cmd);
+    } else {
+        NSLog(@"ISHKernel: [AOJIT] %s REFUSED (rc=%d) — the runtime did not change state", cmd, rc);
+    }
 }
 
 + (NSString *)aojitStatusReport {
+    // [T-aojit-report-size] jit_describe returns the number of bytes it needs.
+    // The previous version ignored that and always used a fixed 16 KB buffer:
+    // a report with enough module rows was silently truncated (missing rows =
+    // coverage under-reported, with no marker saying so), and the buffer was
+    // read as a C string without a guaranteed terminator. Ask, grow, retry,
+    // and always NUL-terminate before reading it.
     size_t size = 16384;
-    char *buf = malloc(size);
-    if (buf == NULL) return @"";
-    jit_describe(buf, size);
-    NSString *text = [NSString stringWithUTF8String:buf] ?: @"";
-    free(buf);
+    char *buf = NULL;
+    for (int attempt = 0; attempt < 4; attempt++) {
+        if (size > (4u * 1024u * 1024u)) break;         // hard ceiling
+        buf = malloc(size);
+        if (buf == NULL) return @"";
+        memset(buf, 0, size);
+        size_t needed = jit_describe(buf, size);
+        if (needed == 0 || needed < size) break;        // fits, or nothing to say
+        free(buf);
+        buf = NULL;
+        size = needed + 1;
+    }
+    NSString *text = buf ? ([NSString stringWithUTF8String:buf] ?: @"") : @"";
+    if (buf != NULL) free(buf);
     return text;
 }
 
@@ -1313,8 +1335,9 @@ static void handle_process_exit(struct task *task, int code) {
         NSLog(@"ISHKernel: realpath(_dataPath) failed (errno=%d), bind-mount cycle guard disabled", errno);
     }
 
-    // [T-ios-aojit] Before any guest code runs: the runtime starts with AOT
-    // installs ON, and AOJIT must default to off.
+    // [T-ios-aojit] Before any guest code runs: apply the stored AOJIT choice.
+    // The default is ON ([T-aojit-default-on]): an absent key reads YES, so a
+    // fresh install runs the recorded images unless the user turns them off.
     [ISHKernel applyAOJIT];
 
     // 2. Become init process (PID 1)

@@ -460,6 +460,12 @@ struct AOJITRuntimeStatus {
     var accepted: Set<String> = []
     var hits: [String: Coverage] = [:]
     var abi: String?
+    /// [T-aojit-runtime-mode] What the RUNTIME says it is doing ("AOT: on" /
+    /// "AOT: off"), which is not the same thing as the persisted toggle: the
+    /// toggle can say on while the runtime refused the install (wrong abi, a
+    /// build without libish_aot), and before this the screen showed green in
+    /// that state. nil = the report carried no mode line.
+    var runtimeMode: Bool?
 
     /// Totals over every module file the image serves: the recorded file and
     /// any other version in its family (reported under its own real path).
@@ -474,6 +480,16 @@ struct AOJITRuntimeStatus {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if let r = line.range(of: "(abi ") {
                 abi = String(line[r.upperBound...].prefix { $0 != ")" })
+            }
+            // [T-aojit-runtime-mode] "AOT: on" / "AOT: off" — parsed before the
+            // token split below so the wording of the rest of the line cannot
+            // hide it.
+            if runtimeMode == nil, line.hasPrefix("AOT:") {
+                let value = line.dropFirst("AOT:".count)
+                    .trimmingCharacters(in: .whitespaces)
+                    .lowercased()
+                if value.hasPrefix("off") { runtimeMode = false }
+                else if value.hasPrefix("on") { runtimeMode = true }
             }
             let parts = line.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
             if parts.count >= 2, parts[0] == "ok" { accepted.insert(parts[1]) }
@@ -496,6 +512,16 @@ final class AOJITSettingsModel: ObservableObject {
     @Published var fixing: String?
     @Published var fixError: String?
     @Published var fixNotice: String?
+    /// [T-aojit-runtime-mode] Runtime's own answer, and when we last asked.
+    @Published var runtimeMode: Bool?
+    @Published var lastValidated: Date?
+    /// Bumped per refresh; a result from an older generation is dropped so two
+    /// overlapping probes cannot publish a stale states map.
+    private var refreshGeneration = 0
+
+    /// Where the last validation run is recorded, so a support report can say
+    /// what the screen actually saw instead of relying on a transient label.
+    static let evidenceKey = "aojit.lastValidation"
 
     func setEnabled(_ on: Bool) {
         ISHKernel.setAOJITEnabled(on)
@@ -504,15 +530,72 @@ final class AOJITSettingsModel: ObservableObject {
     }
 
     func refresh() {
+        refreshGeneration &+= 1
+        let generation = refreshGeneration
         for image in AOJITImage.catalog { states[image.id] = .checking }
         Task.detached(priority: .userInitiated) {
-            let result = Dictionary(uniqueKeysWithValues: AOJITImage.catalog.map { ($0.id, AOJITModuleProbe.state(for: $0)) })
+            // [T-aojit-probe-unique] Built with an explicit loop rather than
+            // `Dictionary(uniqueKeysWithValues:)`: `id` is the module path, so a
+            // duplicated catalogue row used to TRAP here — and adding an image
+            // is exactly the workflow that produces a duplicate row. First
+            // definition wins, and the duplicate costs one skipped probe
+            // instead of the app.
+            var result: [String: AOJITModuleState] = [:]
+            for image in AOJITImage.catalog where result[image.id] == nil {
+                result[image.id] = AOJITModuleProbe.state(for: image)
+            }
             let report = ISHKernel.aojitStatusReport()
-            await MainActor.run {
+            await MainActor.run { [weak self] in
+                guard let self, self.refreshGeneration == generation else { return }
+                let status = AOJITRuntimeStatus(report: report)
                 self.states = result
-                self.runtime = AOJITRuntimeStatus(report: report)
+                self.runtime = status
+                self.runtimeMode = status.runtimeMode
+                self.lastValidated = Date()
+                self.persistEvidence(report: report, states: result, status: status)
             }
         }
+    }
+
+    /// [T-aojit-evidence] Persist a small, readable snapshot of the run. Kept
+    /// in UserDefaults (not the log) because it must survive a relaunch and be
+    /// reachable without the agent having run a shell command.
+    private func persistEvidence(report: String, states: [String: AOJITModuleState], status: AOJITRuntimeStatus) {
+        var ready = 0
+        var mismatch = 0
+        for image in AOJITImage.catalog {
+            switch states[image.id] ?? .checking {
+            case .matched, .family: ready += 1
+            case .mismatch: mismatch += 1
+            default: break
+            }
+        }
+        let evidence: [String: Any] = [
+            "at": Date().timeIntervalSince1970,
+            "ready": ready,
+            "mismatch": mismatch,
+            "total": AOJITImage.catalog.count,
+            "runtimeMode": status.runtimeMode.map { $0 ? "on" : "off" } ?? "unknown",
+            "abi": status.abi ?? "",
+            "accepted": status.accepted.count,
+            "rejected": status.rejected.count,
+            "report": String(report.prefix(6_000)),
+        ]
+        UserDefaults.standard.set(evidence, forKey: Self.evidenceKey)
+    }
+
+    /// One-line summary of the stored evidence, for the section footer.
+    static func evidenceSummary() -> String? {
+        guard let evidence = UserDefaults.standard.dictionary(forKey: evidenceKey),
+              let at = evidence["at"] as? Double else { return nil }
+        let ready = evidence["ready"] as? Int ?? 0
+        let total = evidence["total"] as? Int ?? 0
+        let mode = evidence["runtimeMode"] as? String ?? "unknown"
+        let date = Date(timeIntervalSince1970: at)
+        let formatter = DateFormatter()
+        formatter.dateStyle = .short
+        formatter.timeStyle = .short
+        return AppLocalized("Last check \(formatter.string(from: date)): \(ready) of \(total) image(s) ready, runtime \(mode).")
     }
 
     /// Install the build the image was recorded from with apk, then re-check.
@@ -624,6 +707,20 @@ struct AOJITSettingsSection: View {
             if model.enabled {
                 ForEach(AOJITImage.catalog) { image in
                     row(image)
+                }
+                // [T-aojit-runtime-mode] The runtime's own answer. It can differ
+                // from the toggle (refused install, wrong abi, a build without
+                // the recorded images), and before this the screen showed green
+                // rows while AOT did nothing.
+                if model.runtimeMode == false {
+                    Text("The runtime reports AOT is off, so these images are not in use. Reopen the app; if this persists, the build's recorded images do not match this runtime's abi.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+                if let summary = AOJITSettingsModel.evidenceSummary() {
+                    Text(summary)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
                 }
                 if let error = model.fixError {
                     Text(error).font(.caption).foregroundStyle(.red)

@@ -3,8 +3,9 @@
 `aot_<name>.S` files here are AOT images for the iSH ARM64 JIT: the
 translations of one guest module, recorded ahead of time and linked into the
 app (`deps/build_aot.sh` → `deps/libs/libish_aot.a`, force-loaded by the Minis
-target). The app turns them on with **Rootfs Management → AOJIT** (off by
-default); `libish` is built AOT-only (`-Djit=true -Djit_emit=false`), so
+target). The app turns them on with **Rootfs Management → AOJIT** (on by
+default: an unset preference reads YES, and a value the user stored wins);
+`libish` is built AOT-only (`-Djit=true -Djit_emit=false`), so
 nothing is translated at run time and no executable memory is mapped.
 
 The `.S` files are gitignored — together they are ~1 GB of assembly. Put them
