@@ -11,6 +11,7 @@
 //
 
 import Foundation
+import Security
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -397,7 +398,10 @@ final class PluginStore: ObservableObject {
         guard fm.fileExists(atPath: destination.path) else { return }
         try fm.removeItem(at: destination)
         UserDefaults.standard.removeObject(forKey: Self.enabledKeyPrefix + id)
+        Self.settingsLock.lock()
+        SecItemDelete(Self.secretQuery(id) as CFDictionary)
         UserDefaults.standard.removeObject(forKey: Self.settingsKeyPrefix + id)
+        Self.settingsLock.unlock()
         reload()
     }
 
@@ -406,18 +410,68 @@ final class PluginStore: ObservableObject {
     /// UserDefaults map prefix for a plugin's setting values.
     nonisolated private static let settingsKeyPrefix = "minis.plugins.settings."
 
-    /// Values the user has saved for `pluginId`'s declared settings. Empty
-    /// when nothing was saved yet (defaults then apply — see `resolvedSettings`).
-    nonisolated static func storedSettings(for pluginId: String) -> [String: String] {
-        UserDefaults.standard.dictionary(forKey: settingsKeyPrefix + pluginId) as? [String: String] ?? [:]
+    // Serialize migration, reads and writes across the UI and agent workers.
+    nonisolated private static let settingsLock = NSRecursiveLock()
+
+    nonisolated private static func secretQuery(_ pluginId: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "com.openminis.plugin.settings",
+         kSecAttrAccount as String: pluginId]
     }
 
-    /// Declared defaults overlaid with the stored values.
+    nonisolated private static func readSecrets(_ pluginId: String) -> [String: String]? {
+        var query = secretQuery(pluginId)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return [:] }
+        guard status == errSecSuccess, let data = result as? Data else { return nil }
+        return try? JSONDecoder().decode([String: String].self, from: data)
+    }
+
+    nonisolated private static func writeSecrets(_ values: [String: String], pluginId: String) -> Bool {
+        guard let data = try? JSONEncoder().encode(values) else { return false }
+        let query = secretQuery(pluginId)
+        let update = [kSecValueData as String: data]
+        let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+        if status == errSecSuccess { return true }
+        guard status == errSecItemNotFound else { return false }
+        var item = query
+        item[kSecValueData as String] = data
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+    }
+
+    nonisolated static func storedSettings(for pluginId: String) -> [String: String] {
+        settingsLock.lock()
+        defer { settingsLock.unlock() }
+        let defaults = UserDefaults.standard
+        let storageKey = settingsKeyPrefix + pluginId
+        var plain = defaults.dictionary(forKey: storageKey) as? [String: String] ?? [:]
+        guard let manifest = manifest(for: pluginId) else { return [:] }
+        let secretKeys = Set(manifest.settings.filter { $0.isSecret }.map { $0.key })
+        guard var secrets = readSecrets(pluginId) else {
+            return plain.filter { !secretKeys.contains($0.key) }
+        }
+        var migrated = plain
+        for key in secretKeys {
+            if let old = migrated.removeValue(forKey: key), secrets[key] == nil {
+                secrets[key] = old
+            }
+        }
+        if migrated != plain, writeSecrets(secrets, pluginId: pluginId) {
+            defaults.set(migrated, forKey: storageKey)
+            plain = migrated
+        }
+        var result = plain.filter { !secretKeys.contains($0.key) }
+        for (key, value) in secrets where secretKeys.contains(key) { result[key] = value }
+        return result
+    }
+
     nonisolated static func resolvedSettings(for pluginId: String, manifest: PluginManifest) -> [String: String] {
         var values: [String: String] = [:]
-        for spec in manifest.settings {
-            values[spec.key] = spec.defaultValue
-        }
+        for spec in manifest.settings { values[spec.key] = spec.defaultValue }
         for (key, value) in storedSettings(for: pluginId) where values[key] != nil {
             values[key] = value
         }
@@ -425,18 +479,29 @@ final class PluginStore: ObservableObject {
     }
 
     func setSetting(_ key: String, value: String, for pluginId: String) {
-        var stored = Self.storedSettings(for: pluginId)
-        stored[key] = value
-        UserDefaults.standard.set(stored, forKey: Self.settingsKeyPrefix + pluginId)
-        objectWillChange.send()
-        revision &+= 1
+        updateSetting(key, value: value, pluginId: pluginId)
     }
 
-    /// Drop one saved value so the manifest default applies again.
     func resetSetting(_ key: String, for pluginId: String) {
-        var stored = Self.storedSettings(for: pluginId)
-        stored.removeValue(forKey: key)
-        UserDefaults.standard.set(stored, forKey: Self.settingsKeyPrefix + pluginId)
+        updateSetting(key, value: nil, pluginId: pluginId)
+    }
+
+    private func updateSetting(_ key: String, value: String?, pluginId: String) {
+        Self.settingsLock.lock()
+        defer { Self.settingsLock.unlock() }
+        guard let spec = Self.manifest(for: pluginId)?.settings.first(where: { $0.key == key }) else { return }
+        _ = Self.storedSettings(for: pluginId)
+        let storageKey = Self.settingsKeyPrefix + pluginId
+        var plain = UserDefaults.standard.dictionary(forKey: storageKey) as? [String: String] ?? [:]
+        if spec.isSecret {
+            guard var secrets = Self.readSecrets(pluginId) else { return }
+            secrets[key] = value
+            guard Self.writeSecrets(secrets, pluginId: pluginId) else { return }
+            plain.removeValue(forKey: key)
+        } else {
+            plain[key] = value
+        }
+        UserDefaults.standard.set(plain, forKey: storageKey)
         objectWillChange.send()
         revision &+= 1
     }
