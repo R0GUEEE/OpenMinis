@@ -95,7 +95,7 @@ final class SSHServerManager: ObservableObject {
     private init() {
         let defaults = UserDefaults.standard
         if defaults.object(forKey: Self.enabledKey) == nil {
-            isEnabled = true                     // [T-ssh-server] on by default
+            isEnabled = false                    // Explicit opt-in on fresh installations
         } else {
             isEnabled = defaults.bool(forKey: Self.enabledKey)
         }
