@@ -244,7 +244,15 @@ def import_tar(tar_path, dest, arch_tag, shared, configuration):
 
     db = sqlite3.connect(os.path.join(dest, "meta.db"), isolation_level=None)
     db.execute("pragma page_size=4096")
-    db.execute("pragma encoding='UTF-8'")
+    # `PRAGMA encoding` is a no-op on an existing database and sqlite3 refuses
+    # it on some builds (Python exposes no error class for "no such pragma",
+    # it raises sqlite3.OperationalError). The schema is created with the
+    # connection's default UTF-8 encoding anyway, so tolerating the refusal
+    # is correct and keeps the import from dying on its first statement.
+    try:
+        db.execute("pragma encoding='UTF-8'")
+    except sqlite3.DatabaseError as exc:
+        log("pragma encoding skipped: %s" % exc)
     db.execute("pragma journal_mode=wal")
     db.executescript(SCHEMA)
 
@@ -255,8 +263,27 @@ def import_tar(tar_path, dest, arch_tag, shared, configuration):
         tar = tarfile.open(tar_path, "r:*")
     except (tarfile.TarError, OSError) as exc:
         log("cannot open %s: %s" % (tar_path, exc))
+        db.close()
         return 2
 
+    try:
+        return unpack(tar, db, root, dest, arch_tag, shared, configuration, started)
+    except Exception as exc:  # noqa: BLE001 - reported, never a dirty image
+        # Anything unexpected mid-unpack leaves an uncommitted WAL behind; the
+        # app rejects the staging directory on a non-zero exit, but a rolled
+        # back transaction keeps the failure diagnosable instead of a `-wal`
+        # file that never got checkpointed.
+        log("import failed: %s: %s" % (type(exc).__name__, exc))
+        try:
+            db.execute("ROLLBACK")
+        except sqlite3.DatabaseError:
+            pass
+        db.close()
+        return 2
+
+
+def unpack(tar, db, root, dest, arch_tag, shared, configuration, started):
+    entries = skipped = 0
     db.execute("BEGIN")
     with tar:
         for member in tar:

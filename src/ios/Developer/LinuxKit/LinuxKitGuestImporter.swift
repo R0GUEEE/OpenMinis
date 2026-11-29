@@ -91,7 +91,7 @@ actor LinuxKitGuestImporter {
 
         try? fileManager.removeItem(at: hostArchive)
 
-        guard result.error == ISHShellExecutorErrorNone, result.exitCode == 0 else {
+        guard result.error == .none, result.exitCode == 0 else {
             if let staging = LinuxKitGuest.hostStaging {
                 try? fileManager.removeItem(at: staging.appendingPathComponent(name))
             }

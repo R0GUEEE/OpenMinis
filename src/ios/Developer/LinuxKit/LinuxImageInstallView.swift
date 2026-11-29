@@ -307,13 +307,15 @@ struct LinuxImageInstallView: View {
 
     private var configureForm: some View {
         Form {
-            Section(AppLocalized("Name")) {
+            Section {
                 TextField("alpine-latest", text: $model.name)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+            } header: {
+                Text(AppLocalized("Name"))
             }
 
-            Section(AppLocalized("Before it boots")) {
+            Section {
                 HStack {
                     Text(AppLocalized("Hostname"))
                     Spacer()
@@ -334,25 +336,31 @@ struct LinuxImageInstallView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+            } header: {
+                Text(AppLocalized("Before it boots"))
             } footer: {
                 Text(AppLocalized("Written into the image's /etc before the first boot, so its init scripts see the right values."))
             }
 
-            Section(AppLocalized("DNS")) {
+            Section {
                 TextField(AppLocalized("1.1.1.1, 8.8.8.8"), text: $model.dnsText)
                     .keyboardType(.numbersAndPunctuation)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+            } header: {
+                Text(AppLocalized("DNS"))
             } footer: {
                 Text(AppLocalized("Leave empty to keep the image's /etc/resolv.conf. The container's own DNS setting still applies at run time."))
             }
 
-            Section(AppLocalized("apk repositories")) {
+            Section {
                 TextEditor(text: $model.repositoriesText)
                     .font(.system(.caption, design: .monospaced))
                     .frame(minHeight: 70)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+            } header: {
+                Text(AppLocalized("apk repositories"))
             } footer: {
                 Text(AppLocalized("One URL per line, e.g. https://dl-cdn.alpinelinux.org/alpine/v3.24/main. Leave empty to keep the image's /etc/apk/repositories; Mirrors in Rootfs Management can change it later."))
             }
