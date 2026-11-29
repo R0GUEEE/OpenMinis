@@ -519,7 +519,17 @@ struct SettingsSheet: View {
                 }
             }
             .navigationDestination(for: SettingsDestination.self) { dest in
-                switch dest {
+                // [T-settings-stack-headroom] Settings is where the breadcrumbs
+                // of 2026-11-29 caught `layout.attrs_bad … idx=0` on the first
+                // row right after a push out of a chat — the shape of a UIKit
+                // update landing on a view whose attributes were built under a
+                // deep SwiftUI stack. A push is the peak-stack moment here, so
+                // every push measures headroom; only a new low gets recorded.
+                // .modifier, not a free-standing `let` in the builder, so this
+                // switch keeps type-checking (see [T-ios-chat-body-stack-erase]
+                // for what a slow body costs on this project).
+                Group {
+                    switch dest {
                 case .providers:
                     ProviderInstancesView()
                 case .providerDetail(let id):
@@ -581,7 +591,9 @@ struct SettingsSheet: View {
                     MCPIntegrationsView()
                 case .mcpServerDetail(let serverId):
                     MCPIntegrationsView(initialEditServerId: serverId)
+                    }
                 }
+                .modifier(SettingsStackHeadroomProbe())
             }
             .onAppear {
                 applyPendingDeepLink()
@@ -787,4 +799,17 @@ struct SettingsSheet: View {
 
 #Preview {
     ContentView()
+}
+
+// MARK: - Stack headroom on push
+
+/// [T-settings-stack-headroom] Records the main thread's headroom once the
+/// pushed destination is actually on screen. `MainStackHeadroom.note` only
+/// breadcrumbs a new low, so this costs one pthread field read per push.
+private struct SettingsStackHeadroomProbe: ViewModifier {
+    func body(content: Content) -> some View {
+        content.onAppear {
+            MainStackHeadroom.note("Settings.push")
+        }
+    }
 }

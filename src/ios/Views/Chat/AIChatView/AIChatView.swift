@@ -659,6 +659,14 @@ struct AIChatView: View {
     /// [T-ios-body-typecheck] The page's appear work, moved out of `.onAppear`
     /// so `body`'s modifier chain type-checks. Behaviour is unchanged.
     private func handleAppear() {
+        // [T-ios-chat-body-stack-erase] How close the main thread came to the
+        // guard during the body evaluation that got us here. `body` is the one
+        // place in the app that runs on the user's action (tap, tab, pop) with
+        // the biggest possible SwiftUI tree, and it exceeded the 1 MB stack
+        // once already (2026-10-02). Measured at the CHILD view's appear, i.e.
+        // with body's own frames gone, so this reads what the modifier chain
+        // left over. Cheap (a pthread field read) and only breadcrumbs a new low.
+        MainStackHeadroom.note("AIChatView.appear")
         wireComposerActions()
         // [OpenMinis#433] Back on screen with a page popped off it: this
         // new chat is in use again, so no other new chat may take it.

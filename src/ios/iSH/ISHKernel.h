@@ -209,6 +209,14 @@ typedef NSString * _Nullable (^ISHPathReverseHandler)(NSString *hostPath);
 /// `secondsInBackground`. Lock-free; values are the last 100 ms tick's.
 - (NSDictionary<NSString *, id> *)backgroundCPUGovernorStatus;
 
+/// [T-gov-stall-diag] One non-blocking reading of the throttled heap use:
+/// `use` (process-wide CPU-s billed in the last 60 s) and `stall` (the 0–5 s
+/// slice of that window before the governor's brake first bit — i.e. time the
+/// window carries that iOS still charged us for but no brake of ours covered).
+/// Both can cross zero when the loop count N wraps to 0 (GREEN start, no
+/// samples yet); the caller treats N == 0 as "no reading". Lock-free.
+- (NSDictionary<NSString *, id> *)backgroundCPUGovernorDiagnostics;
+
 /// [T-crash-breadcrumbs] Guest load for the periodic resource sample: live
 /// guest processes (-1 when the process table was busy - never waits for it)
 /// and guest anonymous memory in bytes. Cheap enough for every 15 s.

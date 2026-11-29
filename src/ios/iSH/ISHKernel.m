@@ -2465,6 +2465,10 @@ static int      g_gov_count;               // valid samples
 static int      g_gov_zone;                // 0 GREEN / 1 YELLOW / 2 RED
 static uint64_t g_gov_begin_ts;
 static uint64_t g_gov_last_log_ts;
+// [T-gov-stall-diag] W at the moment the brake first bit this cycle; -1 = not
+// yet. Written on g_gov_queue, read (racy, advisory) by
+// backgroundCPUGovernorDiagnostics.
+static double   g_gov_brake_first_in_window = -1;
 // [T-crash-heartbeat] Last tick's reading, published for
 // backgroundCPUGovernorStatus (read from other threads).
 static _Atomic int      g_gov_pub_running;
@@ -2592,6 +2596,14 @@ static void gov_tick(void) {
         else if (zone == 1 && Wpred >= GOV_SOFT_CPU_S - 1.0) zone = 1;
         else                              zone = 0;
     }
+    // [T-gov-stall-diag] CPU-s that had piled up in W before the brake first
+    // bit. Frozen while the brake is off, so `W - brakeFirstInWindow` is a
+    // real partition: brake-covered vs unbraked. Reset by begin, and again
+    // when W has drained (a new burst needs a new first bite).
+    if (ratio_q16 > 0 && g_gov_brake_first_in_window < 0)
+        g_gov_brake_first_in_window = W;
+    if (W < 2.0 && ratio_q16 == 0)
+        g_gov_brake_first_in_window = -1;
 
     double duty;
     switch (zone) {
@@ -2649,6 +2661,7 @@ static void gov_tick(void) {
     g_gov_zone = 0;
     g_gov_begin_ts = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
     g_gov_last_log_ts = g_gov_begin_ts;
+    g_gov_brake_first_in_window = -1;
 
     // Fresh throttle stats so the cold-start seed reflects THIS background
     // stint, and install the hook (ratio stays 0 until the first gov_tick
@@ -2693,6 +2706,7 @@ static void gov_tick(void) {
 }
 
 - (NSDictionary<NSString *, id> *)backgroundCPUGovernorStatus {
+    NSDictionary<NSString *, id> *use = [self backgroundCPUGovernorDiagnostics];
     int zone = atomic_load_explicit(&g_gov_pub_zone, memory_order_relaxed);
     return @{
         @"running": @(atomic_load_explicit(&g_gov_pub_running, memory_order_relaxed) != 0),
@@ -2700,6 +2714,47 @@ static void gov_tick(void) {
         @"windowCPU": @((double)atomic_load_explicit(&g_gov_pub_w_ms, memory_order_relaxed) / 1000.0),
         @"rate": @((double)atomic_load_explicit(&g_gov_pub_r_milli, memory_order_relaxed) / 1000.0),
         @"secondsInBackground": @((double)atomic_load_explicit(&g_gov_pub_t_ms, memory_order_relaxed) / 1000.0),
+        // [T-gov-stall-diag] The W partition, merged in here so the heartbeat
+        // stores ONE reading instead of two that could disagree by a tick.
+        @"use": use[@"use"],
+        @"stall": use[@"stall"],
+    };
+}
+
+// [T-gov-stall-diag] What the 60 s window was made of.
+//
+// W on its own cannot say whether the app spent it computing (the brake should
+// have prevented that) or waiting, and a kill report on 2026-11-29 showed the
+// brake covering only 19.5 s of a 35.5 CPU-s window with the process at 85 %
+// of a core — i.e. most of the burn had no brake on it. Splitting W at the
+// point the brake first bit turns that into a number per report. Everything
+// here is read off the same ring gov_tick writes, lock-free and without
+// blocking: it runs on the heartbeat's utility queue.
+- (NSDictionary<NSString *, id> *)backgroundCPUGovernorDiagnostics {
+    uint64_t Wms = atomic_load_explicit(&g_gov_pub_w_ms, memory_order_relaxed);
+    // First sample (in ring order) whose cumulative CPU is still inside W of
+    // the newest one: every sample older than that contributed nothing to W.
+    uint64_t newestCpu = g_gov_cpu_ns[(g_gov_head - 1 + GOV_SLOTS) % GOV_SLOTS];
+    double oldest = (double)Wms / 1000.0;
+    for (int k = 0; k < g_gov_count; k++) {
+        int idx = (g_gov_head - 1 - k + GOV_SLOTS * 2) % GOV_SLOTS;
+        double older = newestCpu > g_gov_cpu_ns[idx]
+            ? (double)(newestCpu - g_gov_cpu_ns[idx]) / 1e9 : 0.0;
+        if (older > oldest) {  // further back only grows the span
+            oldest = older;
+            // This sample is outside the window; the previous one closed it.
+            break;
+        }
+    }
+    // Stall = the slice of W accumulated before the brake's first bite.
+    // No bite recorded: the whole window is unbraked.
+    double stall = g_gov_brake_first_in_window < 0
+        ? oldest : oldest - g_gov_brake_first_in_window;
+    if (stall < 0) stall = 0;
+    if (stall > oldest) stall = oldest;
+    return @{
+        @"use": @(oldest),
+        @"stall": @(stall),
     };
 }
 

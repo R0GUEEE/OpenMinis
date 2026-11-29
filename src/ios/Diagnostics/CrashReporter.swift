@@ -158,6 +158,12 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
     let runId = UUID().uuidString
 
     static let heartbeatInterval: TimeInterval = 10
+
+    /// [T-crash-footprint-grade] Footprint (MB) at which a background kill is
+    /// more plausibly jetsam-at-the-cap than CPU. Deliberately high: normal
+    /// steady states of this app were 500–630 MB (2026-11-29 breadcrumbs), so a
+    /// real limit-crossing has to look nothing like them.
+    static let footprintKillMB = 1500
     private let heartbeatQueue = DispatchQueue(label: "com.minis.crashHeartbeat", qos: .utility)
     private var heartbeatTimer: DispatchSourceTimer?
     /// heartbeatQueue only.
@@ -706,6 +712,19 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
                 crashType = "Background CPU limit kill (likely) — \(String(format: "%.1f", window)) of 48 CPU-s used in the last 60 s at the last heartbeat\(cpu)"
             } else if let cpu = heartbeatCPU, cpu >= 80 {
                 crashType = "Background CPU limit kill (possible) — CPU \(cpu)% at the last heartbeat"
+            } else if let mem = heartbeat?["footprintMB"] as? Int, let avail = heartbeat?["availMB"] as? Int,
+                      mem >= Self.footprintKillMB, avail < 1024 {
+                // [T-crash-footprint-grade] A footprint near the per-process
+                // limit is a DIFFERENT kill from running out of CPU, and it is
+                // the one that leaves no CPU evidence: the process is killed at
+                // the moment its footprint crosses the cap, whatever it was
+                // doing (2026-11-29: 2803 MB in a 300 MB-class app, 90 s after
+                // the last phase change, CPU at 85 % so the CPU rule fired and
+                // labelled it a CPU kill). System memory being nearly gone at
+                // the same moment is what separates "we grew" from "jetsam
+                // lowered our cap under pressure"; both are stated, since this
+                // is one heartbeat sample, not a JetsamEvent report.
+                crashType = "Background kill at high footprint (possible) — \(mem) MB at the last heartbeat, \(avail) MB left to the cap"
             } else if let lost = BackgroundKillClassifier.keepAliveLost(heartbeat?["keepAlive"] as? [String: Any]) {
                 // [T-crash-keepalive-heartbeat] Background time was running out
                 // at the last heartbeat and nothing was holding the app.
@@ -1040,13 +1059,24 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
             report += "\nLast Phase:  \(phase)\(phaseTime)"
         }
 
+        // [T-crash-heartbeat] The marker's own memory line, labelled with when
+        // it was taken: the first line of the 2026-11-29 report read "Memory:
+        // 619 MB" while the same report's heartbeat, 90 s later, read 2803 MB.
+        // A reader has no way to tell which is closer to the death unless the
+        // report says so, and the marker can be minutes old.
         if let mem = memoryMB {
-            report += "\nMemory:      \(mem) MB"
+            let age = lastPhaseAt.flatMap { ts -> String? in
+                let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd'T'HH:mm:ssZ"
+                guard let d = df.date(from: ts) else { return nil }
+                let secs = Int(Date().timeIntervalSince(d))
+                return secs >= 0 ? " (as sampled \(secs)s ago)" : nil
+            } ?? ""
+            report += "\nMemory:      \(mem) MB\(age)"
         }
 
         // Memory State section
         if memoryMB != nil || memoryFreeMB != nil || activeSessionCount != nil {
-            report += "\n\n--- Memory State (at last phase change) ---"
+            report += "\n\n--- Memory State (at last phase change) ---\n(older than the heartbeat below; the two disagree when the app grew before it died)"
             if let mem = memoryMB {
                 report += "\nApp footprint:    \(mem) MB"
             }
@@ -1338,7 +1368,11 @@ extension CrashReporter {
         hb["reason"] = reason
         let vm = ResourceSampler.vmInfo()
         hb["footprintMB"] = Int(vm.footprint >> 20)
-        hb["availMB"] = Int(os_proc_available_memory() >> 20)
+        let avail = os_proc_available_memory()
+        // The classifier reads THIS value, not the marker's: the marker's copy
+        // is from the last phase change, which can be minutes older than the
+        // death. [T-crash-footprint-grade]
+        hb["availMB"] = Int(avail >> 20)
         hb["threads"] = ResourceSampler.threadCount()
         let cpu = Self.processCPUSeconds()
         if let last = lastHeartbeatCPU, cpu > 0 {
@@ -1431,6 +1465,16 @@ extension CrashReporter {
             out += String(format: "\nBG CPU governor:  zone=%@ window=%.1f of 48 CPU-s/60s rate=%.2f CPU-s/s, %.0fs in background",
                           gov["zone"] as? String ?? "?", gov["windowCPU"] as? Double ?? 0,
                           gov["rate"] as? Double ?? 0, gov["secondsInBackground"] as? Double ?? 0)
+            // [T-gov-stall-diag] What the window was made of. "unbraked" is
+            // W accumulated before the brake's first bite: CPU iOS charges
+            // us for that no duty cap of ours covered. A large unbraked share
+            // next to a saturated usage line means the brake armed too late
+            // or not at all for that stint — not that it failed to hold.
+            if let use = gov["use"] as? Double, use > 0,
+               let stall = gov["stall"] as? Double {
+                out += String(format: "\nGovernor use:     %.1f CPU-s unbraked of %.1f used in the window (%.0f%% unbraked)",
+                              stall, use, stall / use * 100)
+            }
         } else {
             out += "\nBG CPU governor:  not running"
         }
