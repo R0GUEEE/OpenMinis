@@ -2600,9 +2600,10 @@ static void gov_tick(void) {
     // bit. Frozen while the brake is off, so `W - brakeFirstInWindow` is a
     // real partition: brake-covered vs unbraked. Reset by begin, and again
     // when W has drained (a new burst needs a new first bite).
-    if (ratio_q16 > 0 && g_gov_brake_first_in_window < 0)
+    int brake_q16 = atomic_load_explicit(&g_throttle_ratio_q16, memory_order_relaxed);
+    if (brake_q16 > 0 && g_gov_brake_first_in_window < 0)
         g_gov_brake_first_in_window = W;
-    if (W < 2.0 && ratio_q16 == 0)
+    if (W < 2.0 && brake_q16 == 0)
         g_gov_brake_first_in_window = -1;
 
     double duty;
