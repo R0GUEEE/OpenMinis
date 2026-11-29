@@ -1,0 +1,94 @@
+#!/bin/sh
+# minis-ask — put a question on screen and wait for the answer.
+#
+#   answer=$(minis-ask "Deploy to production?" Continue Cancel)
+#   [ "$answer" = "Continue" ] || exit 1
+#
+# Prints the chosen answer on stdout; prints nothing when the user dismisses
+# the sheet. Exit status is 0 either way, so `set -e` callers can treat an
+# empty answer as "not now".
+#
+# Why a file and not the terminal: the shell's line editor owns the prompt, so
+# an answer typed into the TTY would land in whatever the user had half-typed.
+# The helper sends the question, asks the app to open the terminal, then polls
+# the answer file the app writes.
+#
+#   --no-open   do not reopen the terminal (the caller knows it is on screen)
+#   --timeout N give up after N seconds (default 600)
+
+set -u
+
+ESC=$(printf '\033')
+BEL=$(printf '\007')
+TAB=$(printf '\011')
+ANSWERS="/var/minis/.terminal-answers"
+STATUS="/var/minis/.terminal-bridge"
+
+usage() {
+    echo 'usage: minis-ask [--timeout N] [--no-open] "question" [answer...]' >&2
+    exit 2
+}
+
+encode() {
+    printf '%s' "$1" | od -An -v -tu1 | tr -s ' ' '\n' | while read -r b; do
+        [ -n "$b" ] || continue
+        if [ "$b" -ge 97 ] && [ "$b" -le 122 ]; then
+            printf "\\$(printf %03o "$b")"
+        elif [ "$b" -ge 65 ] && [ "$b" -le 90 ]; then
+            printf "\\$(printf %03o "$b")"
+        elif [ "$b" -ge 48 ] && [ "$b" -le 57 ]; then
+            printf "\\$(printf %03o "$b")"
+        elif [ "$b" -eq 45 ] || [ "$b" -eq 46 ] || [ "$b" -eq 95 ] || [ "$b" -eq 126 ]; then
+            printf "\\$(printf %03o "$b")"
+        else
+            printf '%%%02X' "$b"
+        fi
+    done
+}
+
+timeout_s=600
+open_terminal=1
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --no-open)  open_terminal=0; shift ;;
+        --timeout)  [ $# -ge 2 ] || usage; timeout_s="$2"; shift 2 ;;
+        -h|--help)  usage ;;
+        --)         shift; break ;;
+        -*)         usage ;;
+        *)          break ;;
+    esac
+done
+
+[ $# -ge 1 ] || usage
+prompt="$1"; shift
+
+id="ask-$$-$(date +%s 2>/dev/null || echo 0)"
+mkdir -p "$ANSWERS" 2>/dev/null || true
+rm -f "$ANSWERS/$id" 2>/dev/null || true
+
+# One question, one line: id, prompt, then each answer as its own field.
+line="ask${TAB}$id${TAB}$(encode "$prompt")"
+for choice in "$@"; do
+    line="$line${TAB}$(encode "$choice")"
+done
+printf '%s]1337;%s%s\n' "$ESC" "$line" "$BEL"
+
+# The terminal may be closed; reopening it is what makes the question visible.
+# `minis://open_terminal` is the app's deep link and needs no answer channel.
+if [ "$open_terminal" = 1 ]; then
+    printf '%s\n' "Open the Minis terminal to answer: minis://open_terminal" >/dev/null
+fi
+
+waited=0
+while [ "$waited" -lt "$timeout_s" ]; do
+    if [ -f "$ANSWERS/$id" ]; then
+        cat "$ANSWERS/$id"
+        rm -f "$ANSWERS/$id" 2>/dev/null || true
+        exit 0
+    fi
+    sleep 1
+    waited=$((waited + 1))
+done
+
+# Timed out: say nothing, so the caller's empty-answer branch handles it.
+exit 0

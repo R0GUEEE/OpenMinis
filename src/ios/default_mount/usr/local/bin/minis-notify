@@ -1,0 +1,104 @@
+#!/bin/sh
+# minis-notify — ask the Minis app to post a notification.
+#
+#   minis-notify "Build finished" "3 warnings"      title and body
+#   minis-notify -m "Download complete"             body only
+#   echo "$report" | minis-notify "Report" -        body from stdin
+#   minis-notify --status "Compiling…"              one-line status in the terminal
+#   minis-notify --progress 0.42                    progress bar, 0..1 (-1 clears)
+#   minis-notify --bell                             attention tone, no text
+#
+# Exit status
+#   0  the request was handed to the app
+#   2  usage error
+#
+# The app decides whether a notification can be shown (the user may not have
+# allowed them) and never prompts from here, so exit 0 means "handed over",
+# not "displayed".
+
+set -u
+
+ESC=$(printf '\033')
+BEL=$(printf '\007')
+TAB=$(printf '\011')
+
+# Percent-encode an OSC field: the payload is `;`-separated, so a body holding
+# a semicolon, a newline or a BEL must be escaped or it breaks framing and can
+# look like a second command.
+encode() {
+    printf '%s' "$1" | od -An -v -tu1 | tr -s ' ' '\n' | while read -r b; do
+        [ -n "$b" ] || continue
+        # Unreserved RFC 3986 characters pass through; everything else becomes
+        # %XX. The numeric test avoids a case pattern with 66 options.
+        if [ "$b" -ge 97 ] && [ "$b" -le 122 ] && [ "$b" -ne 126 ]; then
+            printf "\\$(printf %03o "$b")"
+        elif [ "$b" -ge 65 ] && [ "$b" -le 90 ]; then
+            printf "\\$(printf %03o "$b")"
+        elif [ "$b" -ge 48 ] && [ "$b" -le 57 ]; then
+            printf "\\$(printf %03o "$b")"
+        elif [ "$b" -eq 45 ] || [ "$b" -eq 46 ] || [ "$b" -eq 95 ] || [ "$b" -eq 126 ]; then
+            printf "\\$(printf %03o "$b")"
+        else
+            printf '%%%02X' "$b"
+        fi
+    done
+}
+
+# One sequence, one line, so the line editor discards the whole line.
+send() {
+    printf '%s]1337;%s%s\n' "$ESC" "$1" "$BEL"
+}
+
+usage() {
+    echo "usage: minis-notify <title> [body|-]" >&2
+    echo "       minis-notify -m <body>" >&2
+    echo "       minis-notify --status <text>" >&2
+    echo "       minis-notify --progress <0..1|-1>" >&2
+    echo "       minis-notify --bell" >&2
+    exit 2
+}
+
+[ $# -gt 0 ] || usage
+
+case "$1" in
+    --bell)
+        send bell
+        exit 0
+        ;;
+    --status)
+        [ $# -ge 2 ] || usage
+        send "status${TAB}$(encode "$2")"
+        exit 0
+        ;;
+    --progress)
+        [ $# -ge 2 ] || usage
+        case "$2" in
+            *[!0-9.-]*|"") echo "minis-notify: progress takes a number: $2" >&2; exit 2 ;;
+        esac
+        send "progress${TAB}$2"
+        exit 0
+        ;;
+    -m|--body)
+        [ $# -ge 2 ] || usage
+        send "notify${TAB}${TAB}$(encode "$2")"
+        exit 0
+        ;;
+    -h|--help)
+        usage
+        ;;
+esac
+
+title="$1"
+shift || true
+
+body=""
+if [ $# -gt 0 ]; then
+    if [ "$1" = "-" ]; then
+        body=$(cat)
+    else
+        body="$1"
+    fi
+fi
+
+send "notify${TAB}$(encode "$title")${TAB}$(encode "$body")"
+exit 0

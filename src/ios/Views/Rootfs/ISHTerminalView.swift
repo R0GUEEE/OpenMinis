@@ -8,6 +8,26 @@
 import SwiftUI
 import UIKit
 
+/// Everything the terminal can present. One `.sheet(item:)` serves them all;
+/// see `activeSheet`.
+enum TerminalSheet: Identifiable {
+    case fileBrowser
+    case rootfsManagement
+    case link(URL)
+    case share(URL)
+    case ask(MinisTerminalAsk)
+
+    var id: String {
+        switch self {
+        case .fileBrowser: return "fileBrowser"
+        case .rootfsManagement: return "rootfsManagement"
+        case .link(let url): return "link:\(url.absoluteString)"
+        case .share(let url): return "share:\(url.path)"
+        case .ask(let ask): return "ask:\(ask.id)"
+        }
+    }
+}
+
 struct ISHTerminalView: View {
     var sessionId: String? = nil
     var showCloseButton: Bool = false
@@ -15,8 +35,9 @@ struct ISHTerminalView: View {
 
     @Environment(\.dismiss) private var dismiss
     @StateObject private var viewModel = ISHTerminalViewModel()
-    @State private var showFileBrowser = false
-    @State private var showRootfsManagement = false
+    /// Status/progress/attention the guest asked for, and the requests that
+    /// need this view on screen (share, ask, system URL).
+    @StateObject private var terminalHost = MinisTerminalHost.shared
     @State private var ctrlActive = false
     /// [T-terminal-alt-key] Sticky Alt: the next key is sent ESC-prefixed.
     @State private var altActive = false
@@ -29,12 +50,13 @@ struct ISHTerminalView: View {
     /// software keyboard can be hidden while the input view remains first
     /// responder and continues to receive hardware key events.
     @State private var softwareKeyboardVisible = false
-    /// URL captured from an OSC `MinisOpenURL` marker emitted by
-    /// /usr/local/bin/minis-open — presented in an in-app WKWebView sheet.
-    @State private var linkPreviewURL: URL?
+    /// One sheet at a time. SwiftUI only reliably presents a single `.sheet`
+    /// per view, so the file browser, rootfs manager, link preview, share
+    /// sheet and script question all go through this one item.
+    @State private var activeSheet: TerminalSheet?
     /// Track whether a sheet is presented so we can resign first responder
     /// and stop fighting with text fields inside the sheet.
-    private var isSheetPresented: Bool { showFileBrowser || showRootfsManagement }
+    private var isSheetPresented: Bool { activeSheet != nil }
 
     /// Clamp a step of the toolbar text-size control to the supported range.
     private func adjustFontSize(by delta: Double) {
@@ -98,20 +120,23 @@ struct ISHTerminalView: View {
         // Accessory bar is pinned above the keyboard via safeAreaInset.
         // It moves with the keyboard but does NOT affect the terminal's frame.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            TerminalKeyboardAccessory(
-                onInput: { data in viewModel.sendInput(data) },
-                ctrlActive: $ctrlActive,
-                altActive: $altActive,
-                onShowFileBrowser: { showFileBrowser = true },
-                onShowRootfsManagement: { showRootfsManagement = true },
-                keyboardActive: $keyboardActive,
-                softwareKeyboardVisible: softwareKeyboardVisible,
-                onPaste: {
-                    guard let text = UIPasteboard.general.string, !text.isEmpty,
-                          let data = text.data(using: .utf8) else { return }
-                    viewModel.sendInput(data)
-                }
-            )
+            VStack(spacing: 0) {
+                MinisTerminalStatusStrip(host: terminalHost)
+                TerminalKeyboardAccessory(
+                    onInput: { data in viewModel.sendInput(data) },
+                    ctrlActive: $ctrlActive,
+                    altActive: $altActive,
+                    onShowFileBrowser: { activeSheet = .fileBrowser },
+                    onShowRootfsManagement: { activeSheet = .rootfsManagement },
+                    keyboardActive: $keyboardActive,
+                    softwareKeyboardVisible: softwareKeyboardVisible,
+                    onPaste: {
+                        guard let text = UIPasteboard.general.string, !text.isEmpty,
+                              let data = text.data(using: .utf8) else { return }
+                        viewModel.sendInput(data)
+                    }
+                )
+            }
         }
         .background(Color.black)
         .navigationTitle("Minis Shell")
@@ -164,9 +189,25 @@ struct ISHTerminalView: View {
             // room for the sheet, and the user sees "terminal closes,
             // browser opens, loading forever". Cleared in .onDisappear.
             MinisOpenURLBroker.shared.terminalVisible = true
+            terminalHost.attach(viewModel.emulator)
         }
         .onDisappear {
             MinisOpenURLBroker.shared.terminalVisible = false
+            terminalHost.detach(viewModel.emulator)
+        }
+        // Requests a script made that need a presenter: the share sheet for a
+        // file it wrote, a chooser for `minis-ask`, or the system handler for
+        // a non-web URL. All three come back empty once handled.
+        .onReceive(terminalHost.$pendingShare.compactMap { $0 }) { url in
+            activeSheet = .share(url)
+            terminalHost.pendingShare = nil
+        }
+        .onReceive(terminalHost.$pendingSystemURL.compactMap { $0 }) { url in
+            terminalHost.pendingSystemURL = nil
+            UIApplication.shared.open(url)
+        }
+        .onReceive(terminalHost.$pendingAsk.compactMap { $0 }) { ask in
+            activeSheet = .ask(ask)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
             let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .zero
@@ -191,14 +232,25 @@ struct ISHTerminalView: View {
                 keyboardActive = true
             }
         }
-        .sheet(isPresented: $showFileBrowser) {
-            NavigationStack {
-                FileBrowserView()
-            }
-        }
-        .sheet(isPresented: $showRootfsManagement) {
-            NavigationStack {
-                RootfsManagementView()
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .fileBrowser:
+                NavigationStack { FileBrowserView() }
+            case .rootfsManagement:
+                NavigationStack { RootfsManagementView() }
+            case .link(let url):
+                MinisLinkPreviewView(url: url, browserPool: nil)
+            case .share(let url):
+                MinisShareSheet(url: url)
+            case .ask(let ask):
+                MinisTerminalAskSheet(ask: ask) { answer in
+                    activeSheet = nil
+                    terminalHost.pendingAsk = nil
+                    // Written to the file the helper polls. Typing it into
+                    // the shell would land in whatever was already half-typed
+                    // at the prompt, which is the user's line, not ours.
+                    ask.deliver(answer ?? "")
+                }
             }
         }
         // In-app WKWebView preview for URLs emitted by `minis-open` via
@@ -212,21 +264,18 @@ struct ISHTerminalView: View {
             // reachable from the standalone terminal. Consume either way
             // so the broker doesn't leak a stale pendingURL back to chat
             // on next attach.
-            if MinisOpenURLBroker.isWebScheme(url.scheme),
-               linkPreviewURL?.absoluteString != url.absoluteString {
-                linkPreviewURL = url
+            guard MinisOpenURLBroker.isWebScheme(url.scheme) else {
+                MinisOpenURLBroker.shared.consume()
+                return
             }
+            // Re-presenting the URL already on screen would reload it, so a
+            // broker value that matches the open preview is only consumed.
+            var alreadyShown = false
+            if case .link(let current)? = activeSheet {
+                alreadyShown = current.absoluteString == url.absoluteString
+            }
+            if !alreadyShown { activeSheet = .link(url) }
             MinisOpenURLBroker.shared.consume()
-        }
-        .sheet(item: $linkPreviewURL) { url in
-            // Reuse the exact same preview the AIChat markdown-link tap
-            // uses — `MinisLinkPreviewView` with its toolbar (reload /
-            // stop / Safari / share / expand to fullscreen). The underlying
-            // `WebViewHolder` reads the user's Browser Settings UA and
-            // shares the global process pool, so cookies / HSTS state /
-            // user agent match the rest of the app. `browserPool: nil`
-            // is fine — the preview view doesn't actually use it.
-            MinisLinkPreviewView(url: url, browserPool: nil)
         }
     }
 }

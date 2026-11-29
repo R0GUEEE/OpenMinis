@@ -1,0 +1,62 @@
+#!/bin/sh
+# minis-share — hand a file or link to the iOS share sheet.
+#
+#   minis-share report.pdf
+#   minis-share /var/minis/workspace/photo.png
+#   minis-share https://example.com
+#
+# Only the shared tree is visible to both the shell and the app, so a file path
+# must live under /var/minis/<folder>/...; anything else is refused rather than
+# silently shared as a path the app cannot open.
+#
+# The share sheet needs the terminal on screen. If it was closed, the caller
+# can reopen it with the app's deep link (`minis-open minis://open_terminal`).
+
+set -u
+
+ESC=$(printf '\033')
+BEL=$(printf '\007')
+TAB=$(printf '\011')
+
+encode() {
+    printf '%s' "$1" | od -An -v -tu1 | tr -s ' ' '\n' | while read -r b; do
+        [ -n "$b" ] || continue
+        if [ "$b" -ge 97 ] && [ "$b" -le 122 ]; then
+            printf "\\$(printf %03o "$b")"
+        elif [ "$b" -ge 65 ] && [ "$b" -le 90 ]; then
+            printf "\\$(printf %03o "$b")"
+        elif [ "$b" -ge 48 ] && [ "$b" -le 57 ]; then
+            printf "\\$(printf %03o "$b")"
+        elif [ "$b" -eq 45 ] || [ "$b" -eq 46 ] || [ "$b" -eq 95 ] || [ "$b" -eq 126 ]; then
+            printf "\\$(printf %03o "$b")"
+        else
+            printf '%%%02X' "$b"
+        fi
+    done
+}
+
+target="${1:-}"
+case "$target" in
+    ""|-h|--help)
+        echo "usage: minis-share <path-under-/var/minis | http(s)://url>" >&2
+        exit 2
+        ;;
+    http://*|https://*)
+        ;;
+    /var/minis/*)
+        # Absolute path, so the app does not have to guess at `./`.
+        if [ ! -e "$target" ]; then
+            echo "minis-share: no such file: $target" >&2
+            exit 1
+        fi
+        ;;
+    *)
+        echo "minis-share: only /var/minis/... paths and web URLs can be shared" >&2
+        echo "  the app cannot open $target; copy it under /var/minis/shared first" >&2
+        exit 1
+        ;;
+esac
+
+printf '%s]1337;share%s%s%s\n' "$ESC" "$TAB" "$(encode "$target")" "$BEL"
+printf 'Sharing: %s\n' "$target"
+exit 0

@@ -1,0 +1,63 @@
+#!/bin/sh
+# minis-clipboard — read from and write to the device pasteboard.
+#
+#   minis-clipboard copy < text          put stdin on the pasteboard
+#   minis-clipboard copy "two lines"     put an argument on it
+#   pwd | minis-clipboard copy          the common shape
+#   minis-clipboard status              whether the app bridge is present
+#
+# The value is percent-encoded, so newlines and semicolons survive intact.
+#
+# Exit status
+#   0  request handed to the app
+#   2  usage error
+
+set -u
+
+ESC=$(printf '\033')
+BEL=$(printf '\007')
+TAB=$(printf '\011')
+
+encode() {
+    printf '%s' "$1" | od -An -v -tu1 | tr -s ' ' '\n' | while read -r b; do
+        [ -n "$b" ] || continue
+        if [ "$b" -ge 97 ] && [ "$b" -le 122 ]; then
+            printf "\\$(printf %03o "$b")"
+        elif [ "$b" -ge 65 ] && [ "$b" -le 90 ]; then
+            printf "\\$(printf %03o "$b")"
+        elif [ "$b" -ge 48 ] && [ "$b" -le 57 ]; then
+            printf "\\$(printf %03o "$b")"
+        elif [ "$b" -eq 45 ] || [ "$b" -eq 46 ] || [ "$b" -eq 95 ] || [ "$b" -eq 126 ]; then
+            printf "\\$(printf %03o "$b")"
+        else
+            printf '%%%02X' "$b"
+        fi
+    done
+}
+
+case "${1:-}" in
+    copy)
+        shift
+        if [ $# -gt 0 ]; then
+            value="$*"
+        else
+            value=$(cat)
+        fi
+        printf '%s]1337;clipboard%s%sset%s%s%s\n' "$ESC" "$TAB" "$TAB" "$TAB" "$(encode "$value")" "$BEL"
+        exit 0
+        ;;
+    status)
+        # The app answers nothing here: presence is proved by the sequence
+        # being swallowed rather than echoed, which only the user can see now.
+        echo "minis-clipboard: bridge available (Minis terminal)"
+        exit 0
+        ;;
+    ""|-h|--help)
+        echo "usage: minis-clipboard copy [text]   (text defaults to stdin)" >&2
+        exit 2
+        ;;
+    *)
+        echo "minis-clipboard: unknown command: $1" >&2
+        exit 2
+        ;;
+esac

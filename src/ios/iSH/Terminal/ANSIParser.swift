@@ -45,6 +45,7 @@ final class ANSIParser {
         case csiIntermediate
         case oscString
         case oscParam
+        case oscEscape
     }
 
     private var state: State = .ground
@@ -58,6 +59,8 @@ final class ANSIParser {
     // OSC accumulation
     private var oscCommand: Int = 0
     private var oscPayload: String = ""
+    /// High bytes of the OSC payload, decoded as UTF-8 when the string ends.
+    private var oscPayloadBytes: [UInt8] = []
     private var oscHasCommand: Bool = false
 
     // ESC intermediate
@@ -90,6 +93,7 @@ final class ANSIParser {
         csiIntermediate = nil
         oscCommand = 0
         oscPayload = ""
+        oscPayloadBytes = []
         oscHasCommand = false
         escIntermediate = nil
         utf8Buffer = []
@@ -136,6 +140,8 @@ final class ANSIParser {
             processOSCParam(byte, action: action)
         case .oscString:
             processOSCString(byte, action: action)
+        case .oscEscape:
+            processOSCEscape(byte, action: action)
         }
     }
 
@@ -312,6 +318,17 @@ final class ANSIParser {
 
     // MARK: - OSC States
 
+    /// Emits the pending OSC and clears its accumulator. High bytes collected
+    /// while parsing are decoded here as UTF-8, so a multi-byte character is
+    /// never split into one scalar per byte.
+    private func dispatchOSC(action: (ParsedAction) -> Void) {
+        if !oscPayloadBytes.isEmpty {
+            oscPayload += String(decoding: oscPayloadBytes, as: UTF8.self)
+            oscPayloadBytes = []
+        }
+        action(.oscDispatch(command: oscCommand, payload: oscPayload))
+    }
+
     private func processOSCParam(_ byte: UInt8, action: (ParsedAction) -> Void) {
         switch byte {
         case 0x30...0x39: // 0-9
@@ -320,12 +337,10 @@ final class ANSIParser {
         case 0x3B: // ;
             state = .oscString
         case 0x07: // BEL — string terminator
-            action(.oscDispatch(command: oscCommand, payload: oscPayload))
+            dispatchOSC(action: action)
             state = .ground
-        case 0x1B: // ESC — possible ST (ESC \)
-            // We handle this by peeking; for simplicity, just dispatch
-            action(.oscDispatch(command: oscCommand, payload: oscPayload))
-            state = .escape
+        case 0x1B: // ESC — maybe ST (ESC \), maybe the start of the next sequence
+            state = .oscEscape
         default:
             state = .ground
         }
@@ -334,17 +349,40 @@ final class ANSIParser {
     private func processOSCString(_ byte: UInt8, action: (ParsedAction) -> Void) {
         switch byte {
         case 0x07: // BEL — string terminator
-            action(.oscDispatch(command: oscCommand, payload: oscPayload))
+            dispatchOSC(action: action)
             state = .ground
-        case 0x1B: // ESC — possible ST
-            action(.oscDispatch(command: oscCommand, payload: oscPayload))
-            state = .escape
-        case 0x20...0x7E, 0x80...0xFF:
-            // Printable or high byte — accumulate
+        case 0x1B: // ESC — maybe ST (ESC \), maybe the start of the next sequence
+            state = .oscEscape
+        case 0x20...0x7E:
             oscPayload.append(Character(UnicodeScalar(byte)))
+        case 0x80...0xFF:
+            // High bytes are UTF-8 fragments, not Latin-1 characters: appending
+            // them one at a time turned `通知` into four scalars. Collect bytes
+            // and decode when the string terminates.
+            oscPayloadBytes.append(byte)
         default:
             // Control chars in OSC — ignore
             break
+        }
+    }
+
+    /// ESC inside an OSC body. BEL and ST both end the string; any other byte
+    /// means the previous ESC was a sequence introducer in its own right, so
+    /// the pending OSC is dispatched and that byte is handled as a fresh
+    /// escape. Truncating on a bare ESC lost everything after it — the exact
+    /// shape of a payload built with `printf '%s'` in a `printf`-free shell.
+    private func processOSCEscape(_ byte: UInt8, action: (ParsedAction) -> Void) {
+        switch byte {
+        case 0x5C: // \ — ST
+            dispatchOSC(action: action)
+            state = .ground
+        case 0x07: // BEL still terminates an OSC that was interrupted by ESC
+            dispatchOSC(action: action)
+            state = .ground
+        default:
+            dispatchOSC(action: action)
+            state = .escape
+            processEscape(byte, action: action)
         }
     }
 }

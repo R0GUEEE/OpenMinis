@@ -570,31 +570,18 @@ final class TerminalEmulator: ObservableObject {
             break
         case 2: // Set Window Title
             title = payload
-        case 1337: // iTerm2 proprietary — used by /usr/local/bin/minis-open
-            // Payload looks like `MinisOpenURL=https://example.com`. Forward
-            // the URL to MinisOpenURLBroker so the host can present the in-app
-            // WKWebView preview. ANSIParser already stripped the ESC]…BEL
-            // envelope, so `payload` is just `key=value` here.
-            handleITermOSC(payload: payload)
+        case 1337: // The Minis command bus — see MinisTerminalBridge.
+            // Every verb the app implements lives in one parser so a helper
+            // script and the host can never disagree about framing. Unknown
+            // payloads are dropped: the sequence is stripped from the screen,
+            // so acting on a guess would do something the user cannot see.
+            if let command = MinisTerminalBridge.parse(payload) {
+                Task { @MainActor in
+                    MinisTerminalHost.shared.handle(command)
+                }
+            }
         default:
             break
-        }
-    }
-
-    private func handleITermOSC(payload: String) {
-        // Payload is `key=value` — we only recognise `MinisOpenURL=<url>`,
-        // emitted by `/usr/local/bin/minis-open` in the rootfs overlay.
-        guard let eq = payload.firstIndex(of: "="),
-              payload[..<eq] == "MinisOpenURL" else { return }
-        let urlString = String(payload[payload.index(after: eq)...])
-        guard !urlString.isEmpty, let url = URL(string: urlString) else { return }
-        // The broker is @MainActor. `feed()` is already called on the main
-        // queue from ISHTerminalViewModel's output callback, but hopping
-        // through a `Task { @MainActor }` keeps the compiler happy without
-        // an explicit `DispatchQueue.main` dance.
-        Task { @MainActor in
-            guard MinisOpenURLBroker.isSupportedScheme(url.scheme) else { return }
-            MinisOpenURLBroker.shared.offer(url)
         }
     }
 
