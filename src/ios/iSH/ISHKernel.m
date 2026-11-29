@@ -1933,6 +1933,15 @@ static void handle_process_exit(struct task *task, int code) {
 }
 
 
+- (void)replyToTTY:(NSData *)data {
+    if (_consoleTTY && data.length > 0) {
+        // Not tty_input(): that is the keyboard path and the line editor owns
+        // it. This is the device writing back, which is how a terminal answers
+        // a program on the same channel the program reads.
+        _consoleTTY->driver->ops->write(_consoleTTY, data.bytes, data.length, false);
+    }
+}
+
 - (void)sendInputString:(NSString *)input {
     NSData *data = [input dataUsingEncoding:NSUTF8StringEncoding];
     [self sendInput:data];

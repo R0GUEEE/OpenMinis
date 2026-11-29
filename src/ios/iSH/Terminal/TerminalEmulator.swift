@@ -139,6 +139,39 @@ final class TerminalEmulator: ObservableObject {
         return result
     }
 
+    // MARK: - Text snapshot
+
+    /// The visible screen as plain text, trailing blanks trimmed.
+    ///
+    /// This is what the agent's `terminal_screen` tool reads: the same grid
+    /// the user is looking at, so it can answer "what does it say now?"
+    /// without re-running the command that produced it. Rows are joined with
+    /// newlines; wide characters contribute one cell and their trailer none.
+    func screenText() -> String {
+        visibleLines().map(Self.lineText).joined(separator: "\n")
+    }
+
+    /// The last `count` lines of scrollback followed by the screen.
+    func scrollbackText(lines count: Int) -> String {
+        let buf = activeBuffer
+        let history = buf.scrollback.suffix(max(0, count))
+        return (history.map(Self.lineText) + buf.grid.map(Self.lineText)).joined(separator: "\n")
+    }
+
+    /// Cursor position, 1-based like every terminal reports it.
+    var cursorPosition: (row: Int, column: Int) {
+        (activeBuffer.cursorRow + 1, activeBuffer.cursorCol + 1)
+    }
+
+    private static func lineText(_ cells: [TerminalCell]) -> String {
+        var text = ""
+        for cell in cells where !cell.isWideTrailer {
+            text.append(cell.character)
+        }
+        while text.hasSuffix(" ") { text.removeLast() }
+        return text
+    }
+
     // MARK: - Resize
 
     func resize(cols: Int, rows: Int) {

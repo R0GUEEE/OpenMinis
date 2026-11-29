@@ -5,29 +5,27 @@
 #   [ "$answer" = "Continue" ] || exit 1
 #
 # Prints the chosen answer on stdout; prints nothing when the user dismisses
-# the sheet. Exit status is 0 either way, so `set -e` callers can treat an
+# the question. Exit status is 0 either way, so `set -e` callers can treat an
 # empty answer as "not now".
 #
-# Why a file and not the terminal: the shell's line editor owns the prompt, so
-# an answer typed into the TTY would land in whatever the user had half-typed.
-# The helper sends the question, asks the app to open the terminal, then polls
-# the answer file the app writes.
+# --timeout N     give up after N seconds (default 600)
+# --no-echo       do not print the question again on stderr
 #
-#   --no-open   do not reopen the terminal (the caller knows it is on screen)
-#   --timeout N give up after N seconds (default 600)
+# How the answer gets back: the question goes to the app as OSC 1337 on stdout;
+# the app answers on the TTY's output queue as
+#
+#     ESC ] 1338 ; script=minis-ask ; answer=<percent-encoded text> BEL
+#
+# which is this program's stdin, because it is the foreground reader. Bytes
+# before and after it are echoed here so the transcript keeps whatever else
+# arrived (a ^C, a command run in the meantime). With no echo a raw TTY would
+# not show what was typed while the question was up, so `read` is enough.
 
 set -u
 
 ESC=$(printf '\033')
 BEL=$(printf '\007')
 TAB=$(printf '\011')
-ANSWERS="/var/minis/.terminal-answers"
-STATUS="/var/minis/.terminal-bridge"
-
-usage() {
-    echo 'usage: minis-ask [--timeout N] [--no-open] "question" [answer...]' >&2
-    exit 2
-}
 
 encode() {
     printf '%s' "$1" | od -An -v -tu1 | tr -s ' ' '\n' | while read -r b; do
@@ -46,49 +44,67 @@ encode() {
     done
 }
 
+decode() {
+    # %XX → byte; anything else passes through. Rebuilt with printf %b so a
+    # multi-byte UTF-8 answer comes back as the characters that were sent.
+    printf '%b' "$(printf '%s' "$1" | sed 's/%/\\x/g')"
+}
+
 timeout_s=600
-open_terminal=1
+quiet=0
 while [ $# -gt 0 ]; do
     case "$1" in
-        --no-open)  open_terminal=0; shift ;;
-        --timeout)  [ $# -ge 2 ] || usage; timeout_s="$2"; shift 2 ;;
-        -h|--help)  usage ;;
+        --timeout)  [ $# -ge 2 ] || { echo "minis-ask: --timeout needs a value" >&2; exit 2; }
+                    timeout_s="$2"; shift 2 ;;
+        --no-echo)  quiet=1; shift ;;
+        -h|--help)  echo 'usage: minis-ask [--timeout N] [--no-echo] "question" [answer...]' >&2; exit 2 ;;
         --)         shift; break ;;
-        -*)         usage ;;
+        -*)         echo "minis-ask: unknown option: $1" >&2; exit 2 ;;
         *)          break ;;
     esac
 done
 
-[ $# -ge 1 ] || usage
+[ $# -ge 1 ] || { echo 'usage: minis-ask "question" [answer...]' >&2; exit 2; }
 prompt="$1"; shift
 
-id="ask-$$-$(date +%s 2>/dev/null || echo 0)"
-mkdir -p "$ANSWERS" 2>/dev/null || true
-rm -f "$ANSWERS/$id" 2>/dev/null || true
-
-# One question, one line: id, prompt, then each answer as its own field.
-line="ask${TAB}$id${TAB}$(encode "$prompt")"
+line="ask${TAB}$(encode "$prompt")"
 for choice in "$@"; do
     line="$line${TAB}$(encode "$choice")"
 done
+# One line, one sequence: the question. When no terminal is open the app
+# cannot show it, and the caller is told by the empty answer rather than by a
+# second sequence on its own line (a sequence typed into the line editor's
+# buffer would end up as part of the next command).
 printf '%s]1337;%s%s\n' "$ESC" "$line" "$BEL"
 
-# The terminal may be closed; reopening it is what makes the question visible.
-# `minis://open_terminal` is the app's deep link and needs no answer channel.
-if [ "$open_terminal" = 1 ]; then
-    printf '%s\n' "Open the Minis terminal to answer: minis://open_terminal" >/dev/null
+if [ "$quiet" = 0 ]; then
+    printf 'minis-ask: %s\n' "$prompt" >&2
 fi
 
-waited=0
-while [ "$waited" -lt "$timeout_s" ]; do
-    if [ -f "$ANSWERS/$id" ]; then
-        cat "$ANSWERS/$id"
-        rm -f "$ANSWERS/$id" 2>/dev/null || true
-        exit 0
-    fi
-    sleep 1
-    waited=$((waited + 1))
+# The answer arrives on stdin. `read` returns whatever line it gets; we look
+# for our reply marker rather than assuming the first thing read is the answer.
+while IFS= read -r -t "$timeout_s" reply; do
+    case "$reply" in
+        *"${ESC}]1338;"*)
+            body="${reply#*"${ESC}]1338;"}"
+            body="${body%%"$BEL"*}"
+            case ";$body;" in
+                *";script=minis-ask;"*)
+                    if [ "${body#*answer=}" != "$body" ]; then
+                        decode "${body#*answer=}"
+                        exit 0
+                    fi
+                    # cancelled
+                    exit 0
+                    ;;
+            esac
+            ;;
+        *)
+            # Not ours: echo it so nothing the user typed disappears.
+            [ -n "$reply" ] && printf '%s\n' "$reply" >&2
+            ;;
+    esac
 done
 
-# Timed out: say nothing, so the caller's empty-answer branch handles it.
+# read timed out (or EOF): no answer.
 exit 0

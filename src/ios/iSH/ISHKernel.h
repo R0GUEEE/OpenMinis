@@ -63,6 +63,16 @@ typedef void (^ISHCommandCompletionCallback)(NSString *output, NSError * _Nullab
 /// @param data Input data (UTF-8 encoded string)
 - (void)sendInput:(NSData *)data;
 
+/// Write to the console TTY's OUTPUT queue, bypassing the terminal emulator
+/// and its response path.
+///
+/// `sendInput:` is user input and passes through the line discipline, so
+/// anything written there is echoed, buffered as a command line and executed.
+/// A reply an app owes a waiting script (e.g. the answer to `minis-ask`) must
+/// arrive as the program's stdin instead, which is exactly what the output
+/// side of the same tty delivers to the foreground reader.
+- (void)replyToTTY:(NSData *)data;
+
 /// Send input string to the terminal
 /// @param input Input string
 - (void)sendInputString:(NSString *)input;

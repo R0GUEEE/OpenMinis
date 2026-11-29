@@ -40,9 +40,15 @@ enum MinisTerminalCommand: Equatable {
     case copy(String)
     /// `share path-or-url` — present the share sheet for a file or URL.
     case share(String)
-    /// `ask id prompt [choices…]` — put a question on screen. The helper polls
-    /// `<answerDir>/<id>` for the reply; nothing is typed into the shell.
-    case ask(id: String, prompt: String, choices: [String])
+    /// `ask prompt [choices…]` — put a question on screen.
+    ///
+    /// The answer comes back as OSC 1338 on the reply channel (see
+    /// `MinisTerminalHost.answer`). That is safe only while the guest is in
+    /// non-canonical mode with no prompt on screen — i.e. inside the helper
+    /// that is blocked on `read`. If the user is sitting at a prompt, the
+    /// reply lands in their line buffer, which is why the host refuses the
+    /// verb unless a script is waiting for it.
+    case ask(prompt: String, choices: [String])
     /// `open-url url` — the user's system application for a URL scheme.
     case openSystem(String)
     /// `bell` — attention without text.
@@ -63,6 +69,8 @@ enum MinisTerminalCommand: Equatable {
 enum MinisTerminalBridge {
     /// The OSC number the helpers emit.
     static let commandOSC = 1337
+    /// OSC number for the host→guest answer to `ask`.
+    static let replyOSC = 1338
 
     /// Delimiter that cannot occur inside an ENCODED argument and cannot be
     /// produced by `printf` on this shell: a bare `;` or newline in a body
@@ -128,9 +136,8 @@ enum MinisTerminalBridge {
             return .share(raw)
 
         case "ask":
-            guard let id = args.first, !id.isEmpty,
-                  let prompt = args.dropFirst().first, !prompt.isEmpty else { return nil }
-            return .ask(id: id, prompt: prompt, choices: Array(args.dropFirst(2)))
+            guard let prompt = args.first, !prompt.isEmpty else { return nil }
+            return .ask(prompt: prompt, choices: Array(args.dropFirst()))
 
         case "open-url":
             guard let raw = args.first, !raw.isEmpty else { return nil }
@@ -142,6 +149,29 @@ enum MinisTerminalBridge {
         default:
             return nil
         }
+    }
+
+    /// A reply a waiting helper reads from its stdin: `ESC ] 1338 ; key=value BEL`.
+    static func reply(_ fields: [(String, String)]) -> String {
+        "\u{1B}]" + String(replyOSC) + ";" + fields.map { "\($0.0)=\($0.1)" }.joined(separator: ";")
+            + "\u{07}"
+    }
+
+    /// Percent-encodes an argument the way the helpers do (RFC 3986
+    /// unreserved characters pass through). Used for the answers the app
+    /// sends back, so a choice containing `;`, `=` or a newline cannot break
+    /// the reply's fields.
+    static func encode(_ text: String) -> String {
+        var out = ""
+        for byte in text.utf8 {
+            switch byte {
+            case 0x41...0x5A, 0x61...0x7A, 0x30...0x39, 0x2D, 0x2E, 0x5F, 0x7E:
+                out.append(Character(UnicodeScalar(byte)))
+            default:
+                out += String(format: "%%%02X", byte)
+            }
+        }
+        return out
     }
 
     /// Percent-decoding that never fails: malformed escapes stay literal so a

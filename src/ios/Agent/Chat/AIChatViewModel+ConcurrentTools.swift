@@ -1049,6 +1049,14 @@ extension AIChatViewModel {
                 toolSuccess = helperResult.success
             }
 
+        case TerminalToolName.screen:
+            let terminalResult = await TerminalTools.run(name: tu.name, args: toolArgs)
+            toolOutput = terminalResult.output
+            toolSuccess = terminalResult.success
+            if msgIdx < messages.count, blockIdx < messages[msgIdx].blocks.count {
+                messages[msgIdx].blocks[blockIdx].content = toolOutput
+            }
+
         case OpenCodeToolName.status, OpenCodeToolName.task:
             // [T-opencode-native-server] Delegated to the local OpenCode
             // server. Both tools answer in the result dialect (plain text +

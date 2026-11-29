@@ -245,11 +245,14 @@ struct ISHTerminalView: View {
             case .ask(let ask):
                 MinisTerminalAskSheet(ask: ask) { answer in
                     activeSheet = nil
-                    terminalHost.pendingAsk = nil
-                    // Written to the file the helper polls. Typing it into
-                    // the shell would land in whatever was already half-typed
-                    // at the prompt, which is the user's line, not ours.
-                    ask.deliver(answer ?? "")
+                    // The answer goes out on the TTY's output queue, which the
+                    // waiting helper reads as its stdin. It is never typed
+                    // into the prompt: that is the user's line, not ours.
+                    if let answer {
+                        terminalHost.answer(ask, with: answer)
+                    } else {
+                        terminalHost.dismiss(ask)
+                    }
                 }
             }
         }

@@ -37,6 +37,7 @@ let cases: [(String, String)] = [
     ("decode utf8", #"MinisTerminalBridge.decode("%E9%80%9A%E7%9F%A5") == "通知""#),
     ("decode keeps a bare percent", #"MinisTerminalBridge.decode("100%") == "100%""#),
     ("decode keeps a truncated escape", #"MinisTerminalBridge.decode("a%2") == "a%2""#),
+    ("encode round-trips a choice", #"MinisTerminalBridge.decode(MinisTerminalBridge.encode("Two; words\n")) == "Two; words\n""#),
 
     ("notify", #"MinisTerminalBridge.parse("notify\tT\tb") == .notify(title: "T", body: "b")"#),
     ("notify with empty body", #"MinisTerminalBridge.parse("notify\tT\t") == .notify(title: "T", body: "")"#),
@@ -57,9 +58,9 @@ let cases: [(String, String)] = [
     ("clipboard without set", #"MinisTerminalBridge.parse("clipboard\t\thello") == nil"#),
 
     ("share path", #"MinisTerminalBridge.parse("share\t/var/minis/shared/x.pdf") == .share("/var/minis/shared/x.pdf")"#),
-    ("ask", #"MinisTerminalBridge.parse("ask\ta1\tDeploy?\tYes\tNo") == .ask(id: "a1", prompt: "Deploy?", choices: ["Yes", "No"])"#),
-    ("ask with no choices", #"MinisTerminalBridge.parse("ask\ta1\tSure?") == .ask(id: "a1", prompt: "Sure?", choices: [])"#),
-    ("ask needs an id", #"MinisTerminalBridge.parse("ask\t\tSure?") == nil"#),
+    ("ask", #"MinisTerminalBridge.parse("ask\tDeploy?\tYes\tNo") == .ask(prompt: "Deploy?", choices: ["Yes", "No"])"#),
+    ("ask with no choices", #"MinisTerminalBridge.parse("ask\tSure?") == .ask(prompt: "Sure?", choices: [])"#),
+    ("ask needs a prompt", #"MinisTerminalBridge.parse("ask\t") == nil"#),
 
     ("bell", #"MinisTerminalBridge.parse("bell") == .bell"#),
     ("open-url", #"MinisTerminalBridge.parse("open-url\tmailto:a%40b") == .openSystem("mailto:a@b")"#),

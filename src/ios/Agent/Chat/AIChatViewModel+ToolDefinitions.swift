@@ -267,6 +267,11 @@ extension AIChatViewModel {
             tools.append(contentsOf: OpenCodeTools.definitions())
         }
 
+        // [T-terminal-bridge] Reading the screen the user is looking at.
+        // Always offered: it costs one schema entry and answers a question
+        // shell_execute cannot (it says why when no terminal is open).
+        tools.append(contentsOf: TerminalTools.definitions())
+
         return tools
     }
 

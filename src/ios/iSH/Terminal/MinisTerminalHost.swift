@@ -102,14 +102,14 @@ final class MinisTerminalHost: ObservableObject {
                 pendingShare = url
             }
 
-        case .ask(let id, let prompt, let choices):
-            guard isInteractive else {
-                // Nothing to present to: answer "dismissed" so a polling
-                // helper stops waiting instead of hanging forever.
-                MinisTerminalAsk(id: id, prompt: prompt, choices: choices).deliver("")
-                return
-            }
-            pendingAsk = MinisTerminalAsk(id: id, prompt: prompt, choices: choices)
+        case .ask(let prompt, let choices):
+            // Only a helper that is blocked on its stdin can take the answer:
+            // at a prompt it would land in the user's line buffer, and with no
+            // terminal on screen there is nothing to ask. Either way the
+            // question is dropped rather than answered somewhere it would not
+            // be read.
+            guard isInteractive else { return }
+            pendingAsk = MinisTerminalAsk(prompt: prompt, choices: choices)
 
         case .openSystem(let raw):
             guard isInteractive,
@@ -121,13 +121,44 @@ final class MinisTerminalHost: ObservableObject {
             } else {
                 pendingSystemURL = url
             }
-
-        case .capabilities, .mint:
-            // Both are answered by the helper itself, which knows the shape of
-            // the bridge it shipped with: a reply on the TTY would race the
-            // line editor that is about to be handed the same bytes.
-            break
         }
+    }
+
+    /// What the user's screen says, for the agent's `terminal_screen` tool.
+    /// `nil` when no terminal is open — there is no screen to describe, and
+    /// inventing one would be worse than saying so.
+    func snapshot(mode: String, lines: Int) -> String? {
+        guard let emulator = attached else { return nil }
+        let header = "Terminal (visible \(emulator.cols)×\(emulator.rows)"
+        if mode == "scrollback" {
+            let count = min(max(lines, 0), 2000)
+            return header + ", last \(count) scrollback lines then the screen):\n"
+                + emulator.scrollbackText(lines: count)
+        }
+        return header + "):\n" + emulator.screenText()
+    }
+
+    /// Sends the chosen answer to the program that is waiting for it.
+    ///
+    /// The reply rides the TTY's output queue as `OSC 1338` — the channel a
+    /// program reads as its stdin — because the alternative, writing into the
+    /// terminal's input, is the user's keyboard: it would echo into the
+    /// scrollback and end up in whatever line they were typing. A helper
+    /// reads the sequence (its terminal emulator is opt-in: `minis-ask`
+    /// parses it and prints the bare answer).
+    func answer(_ ask: MinisTerminalAsk, with choice: String) {
+        pendingAsk = nil
+        let payload = MinisTerminalBridge.reply([("script", "minis-ask"),
+                                                 ("answer", MinisTerminalBridge.encode(choice))])
+        ISHKernel.shared.reply(toTTY: Data(payload.utf8))
+    }
+
+    /// Sends an empty answer so a waiting helper does not hang after the user
+    /// dismissed its question.
+    func dismiss(_ ask: MinisTerminalAsk) {
+        pendingAsk = nil
+        let payload = MinisTerminalBridge.reply([("script", "minis-ask"), ("cancelled", "1")])
+        ISHKernel.shared.reply(toTTY: Data(payload.utf8))
     }
 
     /// Resolves a guest path into the host file the share sheet needs.
@@ -158,24 +189,7 @@ final class MinisTerminalHost: ObservableObject {
 
 /// A question a script asked, waiting for the user to pick an answer.
 struct MinisTerminalAsk: Identifiable, Equatable {
-    /// The id the helper chose. The answer is written to a file named after
-    /// it, which is the only channel that does not disturb the prompt.
-    let id: String
+    let id = UUID()
     let prompt: String
     let choices: [String]
-
-    /// Where the helper waits for the answer. A file per question rather than
-    /// a line on the TTY: the shell's line editor owns stdin, and typing the
-    /// answer there would either end up in the transcript or in whatever was
-    /// already half-typed at the prompt.
-    static var answerDirectory: URL {
-        AIChatViewModel.minisAppGroupRoot.appendingPathComponent(".terminal-answers", isDirectory: true)
-    }
-
-    func deliver(_ answer: String) {
-        let directory = Self.answerDirectory
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let file = directory.appendingPathComponent(id)
-        try? Data(answer.utf8).write(to: file, options: .atomic)
-    }
 }
