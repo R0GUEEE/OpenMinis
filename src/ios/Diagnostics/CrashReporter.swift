@@ -1526,7 +1526,8 @@ extension CrashReporter {
         // [T-crash-footprint-grade] Whether the last sample was near the cap.
         if let limit = hb["osLimitMB"] as? Int, limit > 0 {
             out += " (os_limit \(limit) MB)"
-        }        if let cpu = hb["cpuPercent"] as? Int {
+        }
+        if let cpu = hb["cpuPercent"] as? Int {
             out += "\nCPU (last ~10s):  \(cpu)% of one core"
         }
         out += "\nThreads:          \(hb["threads"] as? Int ?? -1)"
