@@ -151,12 +151,14 @@ final class TerminalEmulator: ObservableObject {
     /// shrinks before the device comes under pressure, and grows back after.
     static func currentHistoryLimit(memoryWarning: Bool = false) -> Int {
         if memoryWarning { return 200 }
-        let available = ProcessInfo.processInfo.availableMemory
-        switch available {
-        case ..<Int64(300) * 1024 * 1024: return 400
-        case ..<Int64(800) * 1024 * 1024: return 1200
-        default: return 2000
-        }
+        // os_proc_available_memory (iOS 13+) is the allocator limit the jetsam
+        // killer watches; ProcessInfo has no equivalent that means the same
+        // thing on this platform.
+        let available = os_proc_available_memory()
+        let megabytes = Int64(available) / (1024 * 1024)
+        if megabytes < 300 { return 400 }
+        if megabytes < 800 { return 1200 }
+        return 2000
     }
 
     /// Re-evaluates the limit. Cheap: it only changes a count, and the buffer
