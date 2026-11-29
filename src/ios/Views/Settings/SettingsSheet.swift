@@ -15,6 +15,9 @@ import SwiftUI
 private enum SettingsDestination: Hashable {
     case providers
     case providerDetail(instanceId: String)
+    case plugins
+    case backup
+    case cloudSync
     case modelGroups
     case modelGroupDetail(groupId: String)
     case usage
@@ -23,6 +26,8 @@ private enum SettingsDestination: Hashable {
     case soul
     // [T-tools-master-switch]
     case tools
+    case helpers
+    case mcpServer
     case memory
     case storage
     case mountedFolders
@@ -40,6 +45,16 @@ private enum SettingsDestination: Hashable {
     case mcpServerDetail(serverId: String)
 }
 
+
+private struct SettingsSearchEntry: Identifiable {
+    let title: String
+    let detail: String
+    let icon: String
+    let keywords: String
+    let destination: SettingsDestination
+    var id: String { title }
+}
+
 struct SettingsSheet: View {
     @Binding var showTerminal: Bool
     @AppStorage("appearanceMode") private var appearanceMode: Int = 0
@@ -47,10 +62,53 @@ struct SettingsSheet: View {
     @ObservedObject private var deepLink = DeepLinkCoordinator.shared
     @State private var navPath = NavigationPath()
     @State private var showFeedbackDialog = false
+    @State private var searchText = ""
+
+    private var settingsIndex: [SettingsSearchEntry] {
+        var entries: [SettingsSearchEntry] = [
+            .init(title: "Manage Providers", detail: "API keys, OAuth, provider connections", icon: "key", keywords: "api key oauth anthropic openai gemini model", destination: .providers),
+            .init(title: "Model Groups", detail: "Fallback, load balancing, agent models", icon: "square.3.layers.3d", keywords: "models fallback routing agent loop", destination: .modelGroups),
+            .init(title: "Token Usage", detail: "Usage, costs and request history", icon: "chart.bar", keywords: "tokens cost usage billing", destination: .usage),
+            .init(title: "Appearance", detail: "Theme, language and display", icon: "paintbrush", keywords: "dark light theme language font", destination: .appearance),
+            .init(title: "Agent Tools", detail: "Enable or disable tool integrations", icon: "wrench.and.screwdriver", keywords: "tools browser terminal shell permissions", destination: .tools),
+            .init(title: "Sub Agents", detail: "Configure agent delegation", icon: "person.2", keywords: "helpers delegate parallel agents", destination: .helpers),
+            .init(title: "Skills", detail: "Install and manage reusable skills", icon: "puzzlepiece.extension", keywords: "install skills marketplace", destination: .skills),
+            .init(title: "Plugins", detail: "Install and manage plugins", icon: "puzzlepiece.extension.fill", keywords: "marketplace extensions", destination: .plugins),
+            .init(title: "Soul", detail: "Assistant identity, style and instructions", icon: "sparkles", keywords: "personality name prompt system prompt", destination: .soul),
+            .init(title: "Memory", detail: "Persistent and daily agent memory", icon: "brain.head.profile", keywords: "remember notes global daily", destination: .memory),
+            .init(title: "MCP Integrations", detail: "Connect external MCP servers", icon: "square.stack.3d.up", keywords: "model context protocol tools servers oauth", destination: .mcpIntegrations),
+            .init(title: "MCP Server", detail: "Host tools for other clients", icon: "server.rack", keywords: "model context protocol server host", destination: .mcpServer),
+            .init(title: "Environment Variables", detail: "Manage app and shell environment values", icon: "terminal", keywords: "env vars keys tokens shell", destination: .environments),
+            .init(title: "Storage", detail: "Inspect local app storage", icon: "archivebox", keywords: "disk files space cleanup", destination: .storage),
+            .init(title: "Shared Folders", detail: "Control folders exposed to Files and shell", icon: "folder", keywords: "workspace shared skills memory files", destination: .sharedFolders),
+            .init(title: "Mount External Folders", detail: "Connect folders from Files", icon: "externaldrive.badge.plus", keywords: "mount external folder file access", destination: .mountedFolders),
+            .init(title: "Backup & Restore", detail: "Export or restore app data", icon: "arrow.triangle.2.circlepath", keywords: "backup import export transfer new device", destination: .backup),
+            .init(title: "Permissions", detail: "Review device and tool permissions", icon: "lock.shield", keywords: "privacy location contacts camera notifications", destination: .permissions),
+            .init(title: "Advanced Developer", detail: "App and Linux container configuration", icon: "gearshape.2", keywords: "developer shell container dns hostname", destination: .advancedDeveloper),
+            .init(title: "Background Activity", detail: "Keep tasks running when Minis is in the background", icon: "moon.zzz", keywords: "background keep alive notifications long running tasks", destination: .background),
+            .init(title: "Logs", detail: "Inspect diagnostics and configuration changes", icon: "doc.text.magnifyingglass", keywords: "logs debug diagnostics audit", destination: .logs),
+            .init(title: "About Minis", detail: "Version and project information", icon: "info.circle", keywords: "version about credits", destination: .about),
+        ]
+        if #available(iOS 17.0, *) {
+            entries.append(.init(title: "iCloud Sync", detail: "Sync sessions and app data", icon: "icloud", keywords: "cloud devices sync migration", destination: .cloudSync))
+        }
+        return entries
+    }
+
+    private var filteredSettings: [SettingsSearchEntry] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return settingsIndex }
+        let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        return settingsIndex.filter { entry in
+            let haystack = "\(entry.title) \(entry.detail) \(entry.keywords)".folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            return terms.allSatisfy { haystack.contains($0.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)) }
+        }
+    }
 
     var body: some View {
         NavigationStack(path: $navPath) {
             List {
+                if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Section {
                     NavigationLink {
                         ProviderInstancesView()
@@ -417,8 +475,42 @@ struct SettingsSheet: View {
                         Button("Cancel", role: .cancel) {}
                     }
                 }
-
+                } else if filteredSettings.isEmpty {
+                    VStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.title2)
+                            .foregroundStyle(.secondary)
+                        Text(AppLocalized("No matching settings"))
+                            .font(.headline)
+                        Text(AppLocalized("Try a feature name, provider, or keyword."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 28)
+                    .listRowSeparator(.hidden)
+                } else {
+                    Section("Search Results") {
+                        ForEach(filteredSettings) { entry in
+                            NavigationLink(value: entry.destination) {
+                                Label {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(entry.title)
+                                            .foregroundStyle(.primary)
+                                        Text(entry.detail)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                } icon: {
+                                    Image(systemName: entry.icon)
+                                        .foregroundStyle(.tint)
+                                }
+                            }
+                        }
+                    }
+                }
             }
+            .searchable(text: $searchText, prompt: "Search settings")
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -432,6 +524,13 @@ struct SettingsSheet: View {
                     ProviderInstancesView()
                 case .providerDetail(let id):
                     ProviderInstanceDetailView(instanceId: id)
+                case .plugins:
+                    PluginsManagementView()
+                case .backup:
+                    BackupAndRestoreView()
+                case .cloudSync:
+                    if #available(iOS 17.0, *) { CloudSyncSettingsV2View() }
+                    else { AboutView() }
                 case .modelGroups:
                     ModelGroupsView()
                 case .modelGroupDetail(let id):
@@ -444,6 +543,10 @@ struct SettingsSheet: View {
                     SoulSettingsView()
                 case .tools:
                     ToolsSettingsView()
+                case .helpers:
+                    HelperSettingsView()
+                case .mcpServer:
+                    MCPHostSettingsView()
                 case .memory:
                     MemoryManagementView()
                 case .storage:
