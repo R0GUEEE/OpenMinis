@@ -2,179 +2,194 @@
 //  TerminalKeyboardAccessory.swift
 //  MinisApp
 //
-//  Quick command bar with terminal control buttons
+//  The terminal's control deck: key modifiers in a compact first row, app
+//  actions in a second row. The old one-row strip made the user's most-used
+//  controls (Enter, Ctrl, arrows) fight Files, Rootfs, Insert and every nav
+//  key for the same horizontal scroll position.
 //
 
 import SwiftUI
 
-/// Quick command bar displayed above the keyboard
 struct TerminalKeyboardAccessory: View {
-    /// Send raw bytes to the terminal
     var onInput: (Data) -> Void
-
-    /// Sticky Ctrl modifier
     @Binding var ctrlActive: Bool
-
-    /// Sticky Alt modifier (ESC prefix on the next key).
     @Binding var altActive: Bool
-
-    /// Show file browser
     var onShowFileBrowser: () -> Void
-
-    /// Show rootfs management
     var onShowRootfsManagement: () -> Void
-    /// Opens the command palette. Optional so existing call sites compile.
     var onShowPalette: (() -> Void)? = nil
-
-    /// Whether the input view is first responder (controls keyboard input)
     @Binding var keyboardActive: Bool
-
-    /// Whether the software keyboard is currently visible
     var softwareKeyboardVisible: Bool = false
-
-    /// Paste the system pasteboard contents into the terminal.
-    /// Provided by the host so the same rendering-safe path is reused
-    /// (clears selection before feeding bytes to the emulator).
     var onPaste: () -> Void = {}
 
     var body: some View {
+        VStack(spacing: 7) {
+            keyRow
+            actionRow
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 8)
+        .padding(.bottom, 7)
+        .background {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(alignment: .top) {
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.08))
+                        .frame(height: 0.5)
+                }
+                .ignoresSafeArea(edges: .bottom)
+        }
+    }
+
+    /// Keys that behave like physical keys. Kept together and always visible
+    /// as a single rail; the less frequent navigation/control sequences are
+    /// in More, not hidden by an arbitrary scroll position.
+    private var keyRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                // Keyboard toggle — shows/hides the software keyboard.
-                // The label reflects actual software keyboard visibility.
-                // When keyboard is hidden but input view is first responder
-                // (external keyboard scenario), tapping Show re-focuses to
-                // bring up the software keyboard.
-                QuickCommandButton(
-                    label: softwareKeyboardVisible ? AppLocalized("Hide") : AppLocalized("Show"),
-                    icon: softwareKeyboardVisible ? "keyboard.chevron.compact.down" : "keyboard"
-                ) {
-                    if softwareKeyboardVisible {
-                        // Hide: resign first responder to dismiss keyboard
-                        keyboardActive = false
-                    } else if keyboardActive {
-                        // Keyboard hidden but already first responder (e.g.
-                        // external keyboard or user swiped keyboard away):
-                        // toggle off then on to force re-becomeFirstResponder
-                        keyboardActive = false
-                        DispatchQueue.main.async { keyboardActive = true }
-                    } else {
-                        // Not active: become first responder to show keyboard
-                        keyboardActive = true
-                    }
-                }
+            HStack(spacing: 6) {
+                key("Esc", symbol: "escape") { send([0x1B]) }
+                key("Tab", symbol: "arrow.right.to.line") { send([0x09]) }
+                key("Enter", symbol: "return") { send([0x0D]) }
 
-                // Paste — reuses the same path the long-press edit menu uses
-                // (clears any lingering selection before feeding pasteboard
-                // bytes into the emulator, so rendering is not gated).
-                QuickCommandButton(label: AppLocalized("Paste"), icon: "doc.on.clipboard") {
-                    onPaste()
-                }
+                Rectangle().fill(Color.primary.opacity(0.15)).frame(width: 1, height: 24)
+                    .padding(.horizontal, 2)
 
-                // Escape
-                QuickCommandButton(label: "Esc", icon: "escape") {
-                    onInput(Data([0x1B]))
-                }
+                key("Ctrl", symbol: "control", active: ctrlActive) { ctrlActive.toggle() }
+                key("Alt", symbol: "option", active: altActive) { altActive.toggle() }
 
-                // Tab
-                QuickCommandButton(label: "Tab", icon: "arrow.right.to.line") {
-                    onInput(Data([0x09]))
-                }
+                Rectangle().fill(Color.primary.opacity(0.15)).frame(width: 1, height: 24)
+                    .padding(.horizontal, 2)
 
-                // Enter — the iPad software keyboard's Return inserts a newline
-                // (multi-line input) inside the terminal, so it can't send a
-                // real carriage return to run a command line / trigger an
-                // in-CLI prompt. This writes CR (0x0D) on the same raw-input
-                // path as the other keys. [T-ios-shell-toolbar-enter-key]
-                QuickCommandButton(label: "\u{23CE}", icon: "return") {
-                    onInput(Data([0x0D]))
-                }
-
-                // Ctrl (sticky modifier)
-                QuickCommandButton(label: "Ctrl", icon: "control", isActive: ctrlActive) {
-                    ctrlActive.toggle()
-                }
-
-                // [T-terminal-alt-key] Alt/Meta (sticky): readline/vim
-                // receive ESC+key, the same as a hardware Option press.
-                QuickCommandButton(label: "Alt", icon: "option", isActive: altActive) {
-                    altActive.toggle()
-                }
-
-                // Arrow keys
-                QuickCommandButton(label: "\u{2191}", icon: "chevron.up") {
-                    sendArrow(.up)
-                }
-                QuickCommandButton(label: "\u{2193}", icon: "chevron.down") {
-                    sendArrow(.down)
-                }
-                QuickCommandButton(label: "\u{2190}", icon: "chevron.left") {
-                    sendArrow(.left)
-                }
-                QuickCommandButton(label: "\u{2192}", icon: "chevron.right") {
-                    sendArrow(.right)
-                }
-
-                // Navigation keys the software keyboard has no way to send.
-                // Normal-mode sequences; shells and readline accept these.
-                QuickCommandButton(label: "Home", icon: "arrow.up.to.line") {
-                    onInput(Data([0x1B, 0x5B, 0x48]))
-                }
-                QuickCommandButton(label: "End", icon: "arrow.down.to.line") {
-                    onInput(Data([0x1B, 0x5B, 0x46]))
-                }
-                QuickCommandButton(label: "PgUp", icon: "chevron.up.2") {
-                    onInput(Data([0x1B, 0x5B, 0x35, 0x7E]))
-                }
-                QuickCommandButton(label: "PgDn", icon: "chevron.down.2") {
-                    onInput(Data([0x1B, 0x5B, 0x36, 0x7E]))
-                }
-
-                // Common control keys
-                QuickCommandButton(label: "C-c", icon: "xmark.circle") {
-                    onInput(Data([0x03])) // Ctrl+C
-                }
-                QuickCommandButton(label: "C-d", icon: "eject") {
-                    onInput(Data([0x04])) // Ctrl+D
-                }
-                QuickCommandButton(label: "C-z", icon: "pause.circle") {
-                    onInput(Data([0x1A])) // Ctrl+Z
-                }
-
-                // Insert a command — the fastest path to a long line on a
-                // phone keyboard, and the only way to reach the shell's own
-                // helpers without memorising them.
-                if let onShowPalette {
-                    QuickCommandButton(label: AppLocalized("Insert"), icon: "text.insert") {
-                        onShowPalette()
-                    }
-                }
-
-                // Files
-                QuickCommandButton(label: "Files", icon: "folder") {
-                    onShowFileBrowser()
-                }
-
-                // Rootfs
-                QuickCommandButton(label: "Rootfs", icon: "gear") {
-                    onShowRootfsManagement()
-                }
+                key("↑", symbol: "chevron.up") { arrow(0x41) }
+                key("↓", symbol: "chevron.down") { arrow(0x42) }
+                key("←", symbol: "chevron.left") { arrow(0x44) }
+                key("→", symbol: "chevron.right") { arrow(0x43) }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 1)
         }
-        .background(Color(white: 0.12))
+        .accessibilityLabel(AppLocalized("Terminal keys"))
     }
 
-    private func sendArrow(_ direction: ArrowDirection) {
-        // Always send normal mode sequences from the accessory bar
-        let code: UInt8
-        switch direction {
-        case .up:    code = 0x41
-        case .down:  code = 0x42
-        case .right: code = 0x43
-        case .left:  code = 0x44
+    /// App actions have icons and labels — no guessing whether the folder
+    /// means Files or a filesystem. Fixed-width cells make the row scanable.
+    private var actionRow: some View {
+        HStack(spacing: 0) {
+            action(
+                softwareKeyboardVisible ? AppLocalized("Hide") : AppLocalized("Keyboard"),
+                symbol: softwareKeyboardVisible ? "keyboard.chevron.compact.down" : "keyboard",
+                accessibility: softwareKeyboardVisible ? AppLocalized("Hide keyboard") : AppLocalized("Show keyboard"),
+                action: toggleKeyboard
+            )
+            action(AppLocalized("Paste"), symbol: "doc.on.clipboard", action: onPaste)
+            if let onShowPalette {
+                action(AppLocalized("Insert"), symbol: "text.insert", action: onShowPalette)
+            }
+            action(AppLocalized("Files"), symbol: "folder", action: onShowFileBrowser)
+
+            Menu {
+                Section(AppLocalized("Navigation")) {
+                    Button { send([0x1B, 0x5B, 0x48]) } label: {
+                        Label(AppLocalized("Home"), systemImage: "arrow.up.to.line")
+                    }
+                    Button { send([0x1B, 0x5B, 0x46]) } label: {
+                        Label(AppLocalized("End"), systemImage: "arrow.down.to.line")
+                    }
+                    Button { send([0x1B, 0x5B, 0x35, 0x7E]) } label: {
+                        Label(AppLocalized("Page Up"), systemImage: "chevron.up.2")
+                    }
+                    Button { send([0x1B, 0x5B, 0x36, 0x7E]) } label: {
+                        Label(AppLocalized("Page Down"), systemImage: "chevron.down.2")
+                    }
+                }
+                Section(AppLocalized("Control")) {
+                    Button { send([0x03]) } label: {
+                        Label(AppLocalized("Interrupt (Ctrl-C)"), systemImage: "xmark.circle")
+                    }
+                    Button { send([0x04]) } label: {
+                        Label(AppLocalized("End of Input (Ctrl-D)"), systemImage: "eject")
+                    }
+                    Button { send([0x1A]) } label: {
+                        Label(AppLocalized("Suspend (Ctrl-Z)"), systemImage: "pause.circle")
+                    }
+                }
+                Section(AppLocalized("Environment")) {
+                    Button(action: onShowRootfsManagement) {
+                        Label(AppLocalized("Rootfs Management"), systemImage: "externaldrive")
+                    }
+                }
+            } label: {
+                VStack(spacing: 3) {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 17, weight: .medium))
+                    Text(AppLocalized("More"))
+                        .font(.system(size: 10, weight: .medium))
+                }
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 38)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel(AppLocalized("More terminal actions"))
         }
-        onInput(Data([0x1B, 0x5B, code]))
     }
+
+    private func key(_ title: String, symbol: String, active: Bool = false,
+                     action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+            }
+            .foregroundStyle(active ? Color.white : Color.primary)
+            .frame(minWidth: title.count == 1 ? 34 : 44, minHeight: 34)
+            .padding(.horizontal, title.count == 1 ? 0 : 4)
+            .background(active ? Color.accentColor : Color.primary.opacity(0.075))
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(active ? 0 : 0.07), lineWidth: 0.5)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private func action(_ title: String, symbol: String,
+                        accessibility: String? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: symbol)
+                    .font(.system(size: 16, weight: .medium))
+                Text(title)
+                    .font(.system(size: 10, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(Color.primary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 38)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibility ?? title)
+    }
+
+    private func toggleKeyboard() {
+        if softwareKeyboardVisible {
+            keyboardActive = false
+        } else if keyboardActive {
+            // The input view is first responder but the software keyboard was
+            // dismissed externally; toggle so UIKit asks it to show again.
+            keyboardActive = false
+            DispatchQueue.main.async { keyboardActive = true }
+        } else {
+            keyboardActive = true
+        }
+    }
+
+    private func arrow(_ code: UInt8) { send([0x1B, 0x5B, code]) }
+    private func send(_ bytes: [UInt8]) { onInput(Data(bytes)) }
 }
