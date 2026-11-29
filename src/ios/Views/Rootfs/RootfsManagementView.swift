@@ -55,6 +55,29 @@ struct RootfsManagementView: View {
                 }
             }
 
+            // [T-linuxkit-installer] A single front door for distro choice,
+            // side-by-side rootfs profiles, import/export, and boot selection.
+            Section {
+                NavigationLink {
+                    LinuxImagesView()
+                } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(AppLocalized("Linux Images"))
+                            Text(viewModel.selectedImageSummary)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "internaldrive.fill")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.white)
+                            .frame(width: 21, height: 21)
+                            .background(.indigo, in: Circle())
+                    }
+                }
+            }
+
             if viewModel.isInstalled {
                 Section("Browse") {
                     Button(action: { showFileBrowser = true }) {
@@ -225,6 +248,15 @@ class RootfsManagementViewModel: ObservableObject {
     @Published var showResetWithBackupConfirmation = false
 
     private var backupURL: URL?
+
+    var selectedImageSummary: String {
+        let selected = UserDefaults.standard.string(forKey: LinuxKitSelection.defaultsKey)
+            ?? LinuxKitSelection.legacyName
+        if selected == LinuxKitSelection.legacyName {
+            return AppLocalized("Bundled Alpine")
+        }
+        return selected
+    }
 
     var rootfsPath: String {
         RootfsManager.shared.rootfsPath.path

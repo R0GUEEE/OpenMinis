@@ -364,7 +364,9 @@ class ISHTerminalViewModel: ObservableObject {
             }
 
             stepStart = CFAbsoluteTimeGetCurrent()
-            let rootPath = RootfsManager.shared.rootfsPath.path
+            // [T-linuxkit-installer] Boots the selected image; if no image
+            // was selected, this resolves to the legacy bundled rootfs.
+            let rootPath = RootfsManager.shared.bootRootPath.path
             let err = ISHKernel.shared.boot(withRootPath: rootPath)
             logger.info("[StartShell] boot: \(String(format: "%.1f", (CFAbsoluteTimeGetCurrent() - stepStart) * 1000))ms")
             if err < 0 {
@@ -374,6 +376,7 @@ class ISHTerminalViewModel: ObservableObject {
                 }
                 return
             }
+            RootfsManager.shared.recordBootedRootPath(rootPath)
         } else {
             logger.info("[StartShell] kernel already booted, skipping install+boot")
         }

@@ -32,9 +32,50 @@ class RootfsManager {
 
     private init() {}
 
-    var rootfsPath: URL {
+    private var legacyRootPath: URL {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         return documents.appendingPathComponent("alpine-rootfs")
+    }
+
+    /// The selected image is the root for *all* of RootfsManager, not just the
+    /// kernel boot call: overlays, bind mounts, file browsing, and reset all
+    /// have to agree on the same data/ + meta.db pair.
+    private var selectedImagePath: URL? {
+        guard let name = UserDefaults.standard.string(forKey: "linuxkit.activeImage"),
+              name != "alpine-rootfs", !name.isEmpty,
+              name == URL(fileURLWithPath: name).lastPathComponent,
+              name != ".", name != ".." else { return nil }
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let candidate = documents.appendingPathComponent("linuxkit").appendingPathComponent(name)
+        let tag = (try? String(contentsOf: candidate.appendingPathComponent(".arch"), encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard FileManager.default.fileExists(atPath: candidate.appendingPathComponent("data").path),
+              FileManager.default.fileExists(atPath: candidate.appendingPathComponent("meta.db").path),
+              tag == currentArch else { return nil }
+        return candidate
+    }
+
+    private var bootedRootPath: URL?
+
+    var rootfsPath: URL {
+        // Once iSH has mounted a root, do not let a later selection change
+        // retarget overlays, browse paths, SSH or package-manager helpers while
+        // the live kernel is still using the previous image.
+        if ISHKernel.shared.isBooted, let bootedRootPath { return bootedRootPath }
+        return selectedImagePath ?? legacyRootPath
+    }
+
+    /// Freeze the host path after boot. The selected profile can change while
+    /// the app is open, but the iSH kernel mounts only once per process.
+    func recordBootedRootPath(_ path: String) {
+        bootedRootPath = URL(fileURLWithPath: path)
+    }
+
+    /// True when an image directory is backing the already-mounted kernel.
+    /// Removing it while live would invalidate the fakefs underneath iSH.
+    func isLiveRootfs(_ directory: URL) -> Bool {
+        guard ISHKernel.shared.isBooted else { return false }
+        return rootfsPath.standardizedFileURL == directory.standardizedFileURL
     }
 
     var dataPath: URL {
@@ -78,6 +119,28 @@ class RootfsManager {
             // Exists but unreadable — permissions, or a partially written file.
             return "arch-file-unreadable(\(error.localizedDescription))"
         }
+    }
+
+    // MARK: - Linux image installer bridge
+
+    /// [T-linuxkit-installer] The image the Shell Container should boot.
+    ///
+    /// With no explicit selection, the legacy bundled image remains the boot
+    /// target. A missing or corrupt selected image falls back rather than
+    /// leaving the terminal pointing at a non-existent root.
+    var bootRootPath: URL {
+        let name = UserDefaults.standard.string(forKey: "linuxkit.activeImage")
+        if let name, name != "alpine-rootfs", selectedImagePath == nil {
+            logger.warning("[Rootfs] selected image \(name) is not bootable; falling back to the bundled rootfs")
+        }
+        return rootfsPath
+    }
+
+    /// Extract the bundled zip into a new image directory. The installer uses
+    /// the same ZIP reader as the cold-start path; the bundled image's format
+    /// and install semantics are unchanged.
+    func extractBundledRootfs(_ zipURL: URL, to destinationURL: URL) throws {
+        try unzipFile(at: zipURL, to: destinationURL)
     }
 
     /// Get the existing rootfs directory out of the way so a fresh copy can be

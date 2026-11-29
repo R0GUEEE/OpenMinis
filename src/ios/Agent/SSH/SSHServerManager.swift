@@ -519,12 +519,14 @@ final class SSHServerManager: ObservableObject {
         // Boot the shared kernel without auto-installing a rootfs: starting
         // the app must not download one behind the user's back.
         if !ISHKernel.shared.isBooted {
-            let error = ISHKernel.shared.boot(withRootPath: RootfsManager.shared.rootfsPath.path)
+            let rootPath = RootfsManager.shared.bootRootPath.path
+            let error = ISHKernel.shared.boot(withRootPath: rootPath)
             if error < 0 {
                 throw NSError(domain: "SSHServer", code: Int(error), userInfo: [
                     NSLocalizedDescriptionKey: "The Shell Container failed to boot (code \(error))."
                 ])
             }
+            RootfsManager.shared.recordBootedRootPath(rootPath)
         }
         if !kernelHooksInstalled {
             kernelHooksInstalled = true

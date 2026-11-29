@@ -23,7 +23,7 @@ extension AIChatViewModel {
                     logger.info("[KernelBoot] installIfNeeded: \(String(format: "%.1f", installElapsed))ms")
 
                     let kernelStart = CFAbsoluteTimeGetCurrent()
-                    let rootPath = RootfsManager.shared.rootfsPath.path
+                    let rootPath = RootfsManager.shared.bootRootPath.path
                     let err = ISHKernel.shared.boot(withRootPath: rootPath)
                     let kernelElapsed = (CFAbsoluteTimeGetCurrent() - kernelStart) * 1000
                     logger.info("[KernelBoot] kernel boot call: \(String(format: "%.1f", kernelElapsed))ms")
@@ -31,6 +31,7 @@ extension AIChatViewModel {
                         kernelStatus = .failed("Kernel boot failed: \(err)")
                         return
                     }
+                    RootfsManager.shared.recordBootedRootPath(rootPath)
                     // Wire fakefs change events into the iCloud Sync v2
                     // SessionFile dirty pipeline. Must be done after boot
                     // (the C-side dispatch source is created by this call)
