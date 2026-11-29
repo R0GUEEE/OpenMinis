@@ -15,6 +15,10 @@ import SwiftUI
 private enum SettingsDestination: Hashable {
     case providers
     case providerDetail(instanceId: String)
+    case services
+    case sshServer
+    case openCodeServer
+    case shellContainer
     case plugins
     case backup
     case cloudSync
@@ -46,6 +50,144 @@ private enum SettingsDestination: Hashable {
 }
 
 
+/// Desktop-harness-style inventory for the services that run on this device.
+/// Each row reports live state and routes to the existing full configuration
+/// screen; the two always-on toggles stay here for one-tap control.
+private struct BuiltInServicesView: View {
+    @ObservedObject private var ssh = SSHServerManager.shared
+    @ObservedObject private var openCode = OpenCodeServerManager.shared
+    @ObservedObject private var mcp = MCPHostedServer.shared
+    @ObservedObject private var background = BackgroundKeepAliveManager.shared
+    @AppStorage("agent.tools.browser.enabled") private var browserEnabled = true
+
+    var body: some View {
+        List {
+            Section {
+                NavigationLink(value: SettingsDestination.sshServer) {
+                    serviceRow(title: "SSH Server", detail: sshStatus,
+                               icon: "network", tint: .indigo)
+                }
+                Toggle(isOn: Binding(get: { ssh.isEnabled }, set: { ssh.setEnabled($0) })) {
+                    Label(AppLocalized("Enable SSH Server"), systemImage: "power")
+                }
+            } header: {
+                Text(AppLocalized("Remote Access"))
+            } footer: {
+                Text(AppLocalized("SSH runs inside the Shell Container while Minis is active. Configure the port, credentials and authorized keys in SSH Settings."))
+            }
+
+            Section {
+                NavigationLink(value: SettingsDestination.openCodeServer) {
+                    serviceRow(title: "OpenCode Server", detail: openCodeStatus,
+                               icon: "chevron.left.forwardslash.chevron.right", tint: .purple)
+                }
+                Toggle(isOn: Binding(get: { openCode.isEnabled }, set: { openCode.setEnabled($0) })) {
+                    Label(AppLocalized("Enable OpenCode Server"), systemImage: "power")
+                }
+                if openCode.isEnabled {
+                    LabeledContent(AppLocalized("Endpoint"), value: "127.0.0.1:\(openCode.port)")
+                }
+            } header: {
+                Text(AppLocalized("Local Services"))
+            } footer: {
+                Text(AppLocalized("OpenCode exposes a local coding-agent API inside the Shell Container. It runs only while Minis is active."))
+            }
+
+            Section {
+                NavigationLink(value: SettingsDestination.mcpServer) {
+                    serviceRow(title: "Hosted MCP Server", detail: mcpStatus,
+                               icon: "server.rack", tint: .teal)
+                }
+                Toggle(isOn: Binding(get: { mcp.isEnabled }, set: { mcp.setEnabled($0) })) {
+                    Label(AppLocalized("Enable Hosted MCP Server"), systemImage: "power")
+                }
+                if mcp.isEnabled {
+                    LabeledContent(AppLocalized("Port"), value: String(mcp.port))
+                    Toggle(AppLocalized("Allow LAN"), isOn: Binding(
+                        get: { mcp.allowLAN }, set: { mcp.setAllowLAN($0) }
+                    ))
+                }
+            } header: {
+                Text(AppLocalized("External Clients"))
+            } footer: {
+                Text(AppLocalized("The hosted MCP server exposes selected app and Shell Container tools to another client. LAN access is opt-in; credentials and endpoint details are in MCP Server settings."))
+            }
+
+            Section {
+                NavigationLink(value: SettingsDestination.mcpIntegrations) {
+                    serviceRow(title: "MCP Integrations", detail: AppLocalized("External tools connected to the agent"),
+                               icon: "square.stack.3d.up", tint: .cyan)
+                }
+                NavigationLink(value: SettingsDestination.tools) {
+                    serviceRow(title: "Agent Tools", detail: browserEnabled ? AppLocalized("Browser automation enabled") : AppLocalized("Browser automation disabled"),
+                               icon: "wrench.and.screwdriver", tint: .orange)
+                }
+                NavigationLink(value: SettingsDestination.background) {
+                    serviceRow(title: "Background Execution",
+                               detail: background.enhancedBackgroundEnabled ? AppLocalized("Enhanced background enabled") : AppLocalized("Runs while the app is active"),
+                               icon: "moon.zzz", tint: .blue)
+                }
+                NavigationLink(value: SettingsDestination.shellContainer) {
+                    serviceRow(title: "Shell Container",
+                               detail: ISHKernel.shared.isBooted ? AppLocalized("Running") : AppLocalized("Starts when the terminal opens"),
+                               icon: "terminal", tint: .green)
+                }
+            } header: {
+                Text(AppLocalized("Integrations & Runtime"))
+            } footer: {
+                Text(AppLocalized("Open each service to manage its complete configuration. Agent Tools controls browser automation; MCP Integrations manages servers the agent connects to."))
+            }
+        }
+        .navigationTitle(AppLocalized("Services"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var sshStatus: String {
+        switch ssh.status {
+        case .disabled: return AppLocalized("Disabled")
+        case .stopped: return AppLocalized("Stopped")
+        case .starting: return AppLocalized("Starting…")
+        case .installing: return AppLocalized("Installing…")
+        case .running: return AppLocalized("Running · port \(ssh.port)")
+        case .failed(let message): return message
+        }
+    }
+
+    private var openCodeStatus: String {
+        switch openCode.status {
+        case .disabled: return AppLocalized("Disabled")
+        case .stopped: return AppLocalized("Stopped")
+        case .starting: return AppLocalized("Starting…")
+        case .running: return AppLocalized("Running · port \(openCode.port)")
+        case .failed(let message): return message
+        }
+    }
+
+    private var mcpStatus: String {
+        switch mcp.state {
+        case .disabled: return mcp.isEnabled ? AppLocalized("Enabled · waiting to start") : AppLocalized("Disabled")
+        case .starting: return AppLocalized("Starting…")
+        case .running: return AppLocalized("Running · port \(mcp.port)")
+        case .failed(let message): return message
+        }
+    }
+
+    private func serviceRow(title: String, detail: String, icon: String, tint: Color) -> some View {
+        Label {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).foregroundStyle(.primary)
+                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+        } icon: {
+            Image(systemName: icon)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 22, height: 22)
+                .background(tint, in: Circle())
+        }
+    }
+}
+
 private struct SettingsSearchEntry: Identifiable {
     let title: String
     let detail: String
@@ -66,6 +208,7 @@ struct SettingsSheet: View {
 
     private var settingsIndex: [SettingsSearchEntry] {
         var entries: [SettingsSearchEntry] = [
+            .init(title: "Services", detail: "Built-in services and integrations", icon: "server.rack", keywords: "services status health configure local server shell ssh opencode mcp", destination: .services),
             .init(title: "Manage Providers", detail: "API keys, OAuth, provider connections", icon: "key", keywords: "api key oauth anthropic openai gemini model", destination: .providers),
             .init(title: "Model Groups", detail: "Fallback, load balancing, agent models", icon: "square.3.layers.3d", keywords: "models fallback routing agent loop", destination: .modelGroups),
             .init(title: "Token Usage", detail: "Usage, costs and request history", icon: "chart.bar", keywords: "tokens cost usage billing", destination: .usage),
@@ -135,6 +278,25 @@ struct SettingsSheet: View {
                     Text("LLM Providers")
                 } footer: {
                     Text("Configure which models the agent uses, manage API keys & OAuth for each provider, and create model groups for fallback or load balancing.")
+                }
+
+                Section("Services") {
+                    NavigationLink(value: SettingsDestination.services) {
+                        Label {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(AppLocalized("Service Configuration"))
+                                Text(AppLocalized("Status and controls for built-in services"))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "server.rack")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.white)
+                                .frame(width: 21, height: 21)
+                                .background(.teal, in: Circle())
+                        }
+                    }
                 }
 
                 Section("Appearance") {
@@ -534,6 +696,14 @@ struct SettingsSheet: View {
                     ProviderInstancesView()
                 case .providerDetail(let id):
                     ProviderInstanceDetailView(instanceId: id)
+                case .services:
+                    BuiltInServicesView()
+                case .sshServer:
+                    SSHServerSettingsView()
+                case .openCodeServer:
+                    OpenCodeServerView()
+                case .shellContainer:
+                    RootfsManagementView()
                 case .plugins:
                     PluginsManagementView()
                 case .backup:
