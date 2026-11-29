@@ -67,6 +67,15 @@ done
 [ $# -ge 1 ] || { echo 'usage: minis-ask "question" [answer...]' >&2; exit 2; }
 prompt="$1"; shift
 
+# An answer can only arrive on a terminal's input. With stdin redirected (a
+# command run by the agent, a pipeline) there is nobody to ask and no channel
+# to hear an answer on, so say so and return empty instead of blocking for the
+# whole timeout.
+if [ ! -t 0 ]; then
+    printf 'minis-ask: no interactive terminal; not asking.\n' >&2
+    exit 0
+fi
+
 line="ask${TAB}$(encode "$prompt")"
 for choice in "$@"; do
     line="$line${TAB}$(encode "$choice")"

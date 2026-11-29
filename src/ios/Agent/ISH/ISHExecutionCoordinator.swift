@@ -461,8 +461,12 @@ actor ISHExecutionCoordinator {
                 stdinData: stdinData,
                 fsContext: fsContext,
                 lineCallback: { line, _ in
-                recordPartial(line)
-                lineCallback(line)
+                // [T-terminal-bridge] A helper's command sequence arrives as
+                // part of a line. Act on it and keep it out of the text the
+                // model reads: it is control data for the app.
+                let cleaned = MinisTerminalRelay.consume(line)
+                recordPartial(cleaned)
+                lineCallback(cleaned)
             }, completion: { [weak self] result in
                 guard claimResume() else { return }
                 timeoutWork?.cancel()
@@ -470,8 +474,10 @@ actor ISHExecutionCoordinator {
 
                 Task { await self?.recordInflightPid(sessionId: sessionId, id: myId, pid: 0) }
 
-                var output = result.output
-                let errOutput = result.errorOutput
+                // Strip only: the line callback already dispatched these, and
+                // dispatching again would post every notification twice.
+                var output = MinisTerminalRelay.strip(result.output)
+                let errOutput = MinisTerminalRelay.strip(result.errorOutput)
                 if !errOutput.isEmpty {
                     output += (output.isEmpty ? "" : "\n") + errOutput
                 }
