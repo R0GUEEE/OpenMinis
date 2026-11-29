@@ -30,6 +30,7 @@ private enum SettingsDestination: Hashable {
     case soul
     // [T-tools-master-switch]
     case tools
+    case agentOptimization
     case helpers
     case mcpServer
     case memory
@@ -49,6 +50,98 @@ private enum SettingsDestination: Hashable {
     case mcpServerDetail(serverId: String)
 }
 
+
+/// Runtime ceilings exposed as app settings rather than debug-only constants.
+/// They apply to *new* work; changing them never kills an in-flight request.
+private struct AgentOptimizationSettingsView: View {
+    @AppStorage("agent.optimization.sessionSlots") private var sessionSlots = ConcurrencyLimits.shippingSessionSlots
+    @AppStorage("agent.optimization.childJobs") private var childJobs = ConcurrencyLimits.shippingChildJobsPerParent
+    @AppStorage("agent.optimization.queuedDelegations") private var queuedDelegations = ConcurrencyLimits.shippingQueuedDelegationsPerParent
+    @AppStorage("agent.optimization.toolsPerTurn") private var toolsPerTurn = ConcurrencyLimits.shippingToolsPerTurn
+
+    private var maximumActiveLoops: Int { sessionSlots * (1 + childJobs) }
+
+    var body: some View {
+        Form {
+            Section {
+                settingSlider(
+                    AppLocalized("Concurrent conversations"),
+                    value: $sessionSlots,
+                    range: 1...ConcurrencyLimits.shippingSessionSlots,
+                    explanation: AppLocalized("How many chat sessions may run agent turns at once."))
+                settingSlider(
+                    AppLocalized("Sub agents per conversation"),
+                    value: $childJobs,
+                    range: 1...ConcurrencyLimits.shippingChildJobsPerParent,
+                    explanation: AppLocalized("Limits delegated agents running at once for each conversation."))
+                settingSlider(
+                    AppLocalized("Parallel tool calls per turn"),
+                    value: $toolsPerTurn,
+                    range: 1...ConcurrencyLimits.shippingToolsPerTurn,
+                    explanation: AppLocalized("Caps simultaneous tool calls in one agent turn."))
+                settingSlider(
+                    AppLocalized("Queued delegations per conversation"),
+                    value: $queuedDelegations,
+                    range: 1...ConcurrencyLimits.shippingQueuedDelegationsPerParent,
+                    explanation: AppLocalized("Extra delegated tasks held until a sub-agent slot opens."))
+            } header: {
+                Text(AppLocalized("Concurrency"))
+            } footer: {
+                Text(AppLocalized("Lower limits reduce memory, CPU and provider load. Higher parallelism can make responses faster, but may use more memory and model tokens. Changes affect new work only; running tasks continue."))
+            }
+
+            Section {
+                LabeledContent(AppLocalized("Maximum active agent loops"), value: String(maximumActiveLoops))
+                LabeledContent(AppLocalized("Current ceilings"), value: "\(sessionSlots) sessions · \(childJobs) sub agents · \(toolsPerTurn) tools")
+            } header: {
+                Text(AppLocalized("Estimated Capacity"))
+            } footer: {
+                Text(AppLocalized("Estimate assumes each active conversation can run its configured sub agents. Queued tasks do not count as active loops."))
+            }
+
+            Section {
+                Button(AppLocalized("Use Efficient Profile")) {
+                    sessionSlots = 2
+                    childJobs = 1
+                    queuedDelegations = 4
+                    toolsPerTurn = 3
+                }
+                Button(AppLocalized("Restore Maximum Defaults")) {
+                    sessionSlots = ConcurrencyLimits.shippingSessionSlots
+                    childJobs = ConcurrencyLimits.shippingChildJobsPerParent
+                    queuedDelegations = ConcurrencyLimits.shippingQueuedDelegationsPerParent
+                    toolsPerTurn = ConcurrencyLimits.shippingToolsPerTurn
+                }
+            } header: {
+                Text(AppLocalized("Profiles"))
+            } footer: {
+                Text(AppLocalized("Maximum Defaults restores the app's shipping ceilings. The efficient profile is useful on memory-constrained devices or when you want fewer concurrent model calls."))
+            }
+        }
+        .navigationTitle(AppLocalized("Agent Optimization"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func settingSlider(_ title: String, value: Binding<Int>, range: ClosedRange<Int>, explanation: String) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(String(value.wrappedValue))
+                    .font(.body.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            Slider(value: Binding(
+                get: { Double(value.wrappedValue) },
+                set: { value.wrappedValue = Int($0.rounded()) }
+            ), in: Double(range.lowerBound)...Double(range.upperBound), step: 1)
+            Text(explanation)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 3)
+    }
+}
 
 /// Desktop-harness-style inventory for the services that run on this device.
 /// Each row reports live state and routes to the existing full configuration
@@ -214,6 +307,7 @@ struct SettingsSheet: View {
             .init(title: "Token Usage", detail: "Usage, costs and request history", icon: "chart.bar", keywords: "tokens cost usage billing", destination: .usage),
             .init(title: "Appearance", detail: "Theme, language and display", icon: "paintbrush", keywords: "dark light theme language font", destination: .appearance),
             .init(title: "Agent Tools", detail: "Enable or disable tool integrations", icon: "wrench.and.screwdriver", keywords: "tools browser terminal shell permissions", destination: .tools),
+            .init(title: "Agent Optimization", detail: "Tune concurrency and resource use", icon: "speedometer", keywords: "performance memory parallel concurrency tokens efficiency speed", destination: .agentOptimization),
             .init(title: "Sub Agents", detail: "Configure agent delegation", icon: "person.2", keywords: "helpers delegate parallel agents", destination: .helpers),
             .init(title: "Skills", detail: "Install and manage reusable skills", icon: "puzzlepiece.extension", keywords: "install skills marketplace", destination: .skills),
             .init(title: "Plugins", detail: "Install and manage plugins", icon: "puzzlepiece.extension.fill", keywords: "marketplace extensions", destination: .plugins),
@@ -316,6 +410,23 @@ struct SettingsSheet: View {
                 }
 
                 Section("Agent Runtime") {
+                    NavigationLink(value: SettingsDestination.agentOptimization) {
+                        Label {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(AppLocalized("Agent Optimization"))
+                                Text(AppLocalized("Tune parallel work and resource usage"))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "speedometer")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 21, height: 21)
+                                .background(.orange, in: Circle())
+                        }
+                    }
+
                     // [T-tools-granular-switches] First row: per-tool switches.
                     NavigationLink {
                         ToolsSettingsView()
@@ -723,6 +834,8 @@ struct SettingsSheet: View {
                     SoulSettingsView()
                 case .tools:
                     ToolsSettingsView()
+                case .agentOptimization:
+                    AgentOptimizationSettingsView()
                 case .helpers:
                     HelperSettingsView()
                 case .mcpServer:

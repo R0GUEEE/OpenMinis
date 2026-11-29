@@ -414,17 +414,42 @@ enum ConcurrencyLimits {
     static let shippingQueuedDelegationsPerParent = 10
     static let shippingToolsPerTurn = 10
 
-    #if DEBUG
-    static var sessionSlots: Int { LoadTestLimits.sessionSlots ?? shippingSessionSlots }
-    static var childJobsPerParent: Int { LoadTestLimits.childJobs ?? shippingChildJobsPerParent }
-    static var queuedDelegationsPerParent: Int { LoadTestLimits.queuedDelegations ?? shippingQueuedDelegationsPerParent }
-    static var toolsPerTurn: Int { LoadTestLimits.toolsPerTurn ?? shippingToolsPerTurn }
-    #else
-    static var sessionSlots: Int { shippingSessionSlots }
-    static var childJobsPerParent: Int { shippingChildJobsPerParent }
-    static var queuedDelegationsPerParent: Int { shippingQueuedDelegationsPerParent }
-    static var toolsPerTurn: Int { shippingToolsPerTurn }
-    #endif
+    /// User-tunable ceilings. Lowering a value never cancels work already in
+    /// flight; it changes admission for new sessions, child jobs and tools.
+    /// Defensive clamping also makes a stale or edited defaults value benign.
+    private static func setting(_ key: String, fallback: Int, range: ClosedRange<Int>) -> Int {
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: key) != nil else { return fallback }
+        return min(max(defaults.integer(forKey: key), range.lowerBound), range.upperBound)
+    }
+
+    static var sessionSlots: Int {
+        #if DEBUG
+        if let override = LoadTestLimits.sessionSlots { return override }
+        #endif
+        return setting("agent.optimization.sessionSlots", fallback: shippingSessionSlots, range: 1...shippingSessionSlots)
+    }
+
+    static var childJobsPerParent: Int {
+        #if DEBUG
+        if let override = LoadTestLimits.childJobs { return override }
+        #endif
+        return setting("agent.optimization.childJobs", fallback: shippingChildJobsPerParent, range: 1...shippingChildJobsPerParent)
+    }
+
+    static var queuedDelegationsPerParent: Int {
+        #if DEBUG
+        if let override = LoadTestLimits.queuedDelegations { return override }
+        #endif
+        return setting("agent.optimization.queuedDelegations", fallback: shippingQueuedDelegationsPerParent, range: 1...shippingQueuedDelegationsPerParent)
+    }
+
+    static var toolsPerTurn: Int {
+        #if DEBUG
+        if let override = LoadTestLimits.toolsPerTurn { return override }
+        #endif
+        return setting("agent.optimization.toolsPerTurn", fallback: shippingToolsPerTurn, range: 1...shippingToolsPerTurn)
+    }
 }
 
 #if DEBUG
