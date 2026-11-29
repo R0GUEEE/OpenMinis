@@ -1387,6 +1387,13 @@ extension CrashReporter {
         let kernel = ISHKernel.shared
         if kernel.isBooted {
             hb["governor"] = kernel.backgroundCPUGovernorStatus()
+            // [T-crash-guest-load] Non-blocking (trylock) guest table scan, the
+            // same call ResourceSampler makes every 15 s.
+            var guestProcs: Int32 = -1
+            var guestAnon: Int64 = 0
+            kernel.getGuestProcessCount(&guestProcs, anonBytes: &guestAnon)
+            hb["guestProcs"] = Int(guestProcs)
+            hb["guestAnonMB"] = Int(guestAnon >> 20)
         }
         hb["shellRunning"] = ShellCommandRingBuffer.syncSnapshot
             .filter { $0.exitCode == nil && $0.exitedAt == nil }
@@ -1486,6 +1493,14 @@ extension CrashReporter {
         for s in sessions {
             let age = (s["toolForS"] as? Int).map { " (\($0)s)" } ?? ""
             out += "\n  [\(s["id"] as? String ?? "?")] \(s["title"] as? String ?? "") — \(s["tool"] as? String ?? "?"): \(s["status"] as? String ?? "")\(age)"
+        }
+        // [T-crash-guest-load] What the guest was doing, the one CPU consumer
+        // in this app that the governor brake reaches at all — and the one the
+        // 2026-11-29 breadcrumbs show growing (gp 15-40, gmem 130-266 MB) while
+        // two agents ran shell commands. Without it the report lists the agents
+        // and nothing about the load they were driving.
+        if let gp = hb["guestProcs"] as? Int, let gmem = hb["guestAnonMB"] as? Int {
+            out += "\nGuest load:       \(gp >= 0 ? "\(gp)" : "?") process(es), \(gmem) MB anon"
         }
         let shells = hb["shellRunning"] as? [[String: Any]] ?? []
         out += "\nRunning shell:    \(shells.isEmpty ? "none" : "\(shells.count)")"

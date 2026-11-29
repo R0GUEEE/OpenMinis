@@ -161,6 +161,11 @@ check("the Memory State header warns it predates the heartbeat",
       reporter.contains("(older than the heartbeat below; the two disagree when the app grew before it died)"))
 check("the heartbeat section prints the unbraked share of the window",
       reporter.contains("Governor use:     %.1f CPU-s unbraked of %.1f used in the window"))
+check("the heartbeat records guest process count and anonymous memory",
+      reporter.contains("kernel.getGuestProcessCount(&guestProcs, anonBytes: &guestAnon)")
+      && reporter.contains("hb[\"guestProcs\"] = Int(guestProcs)"))
+check("the report prints the guest load",
+      reporter.contains("Guest load:       \\(gp >= 0 ? \"\\(gp)\" : \"?\") process(es)"))
 check("no report reader mistakes W for braked time any more",
       !reporter.contains("of 48 CPU-s/60s rate=%.2f CPU-s/s, %.0fs in background\"\n                          gov[\"rate\"]")
       || reporter.contains("T-gov-stall-diag"))
