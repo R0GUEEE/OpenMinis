@@ -152,9 +152,18 @@ let reporter = source("Diagnostics/CrashReporter.swift")
 check("footprint grade exists with a named threshold",
       reporter.contains("static let footprintKillMB = 1500")
       && reporter.contains("Background kill at high footprint (possible)"))
-check("the footprint grade reads the HEARTBEAT's memory, not the marker's",
-      between(reporter, "} else if let mem = heartbeat?[\"footprintMB\"] as? Int", "crashType =")
-        .map { $0.contains("let avail = heartbeat?[\"availMB\"] as? Int") } ?? false)
+check("the footprint grade reads the LIVE cap, not the marker's memory",
+      between(reporter, "footprintHeadroomMB(heartbeat)", "crashType =")
+        .map { $0.contains("headroom.available < 1024") } ?? false)
+check("the footprint grade runs before the CPU-percent rule",
+      reporter.range(of: "footprintHeadroomMB(heartbeat)").map { a in
+          reporter.range(of: "let cpu = heartbeatCPU, cpu >= 80").map { b in a.lowerBound < b.lowerBound } ?? false
+      } ?? false)
+check("the cap is read from the same task_vm_info as os_proc_available_memory",
+      reporter.contains("info.limit_bytes_remaining != .max")
+      && reporter.contains("Double(info.phys_footprint) + Double(info.limit_bytes_remaining)"))
+check("the heartbeat records os_limit",
+      reporter.contains("hb[\"osLimitMB\"] = headroom.limit"))
 check("the marker's memory line says how old it is",
       reporter.contains("\\(mem) MB\\(age)") && reporter.contains("(as sampled \\(secs)s ago)"))
 check("the Memory State header warns it predates the heartbeat",

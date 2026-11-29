@@ -168,6 +168,9 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
     private var heartbeatTimer: DispatchSourceTimer?
     /// heartbeatQueue only.
     private var lastHeartbeatCPU: (cpuSeconds: Double, at: Date)?
+    /// [T-cpu-percent-zero] Last stored `cpuPercent`, carried into a heartbeat
+    /// that had no usable span. heartbeatQueue only.
+    private var lastHeartbeatCPUPercent: (value: Int, at: Date)?
 
     static var heartbeatURL: URL {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -527,6 +530,28 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
         return 0
     }
 
+    /// [T-crash-footprint-grade] The kill cap and what is left under it, from
+    /// the `task_vm_info` fields already read for `currentMemoryMB`:
+    /// `phys_footprint` is what jetsam charges, `limit_bytes_remaining` is
+    /// `os_proc_available_memory()` in the same struct without a second call.
+    /// (mach_vm_size_t, so the cast is to Int, not Int32.)
+    static func footprintHeadroomMB(_ heartbeat: [String: Any]?) -> (limit: Int, available: Int)? {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size) / 4
+        let kr = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        guard kr == KERN_SUCCESS, info.limit_bytes_remaining != .max else { return nil }
+        // os_limit can be astronomically large when the system has no jetsam
+        // limit for us right now; those readings are not a kill signal.
+        let limit = Int((Double(info.phys_footprint) + Double(info.limit_bytes_remaining)) / 1_048_576)
+        let available = Int(info.limit_bytes_remaining / 1_048_576)
+        guard limit > 0 else { return nil }
+        return (limit, available)
+    }
+
     private func systemFreeMB() -> Int {
         return Int(os_proc_available_memory() / (1024 * 1024))
     }
@@ -710,10 +735,15 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
                 // governor's RED line: the brake was already on and losing.
                 let cpu = heartbeatCPU.map { ", CPU \($0)%" } ?? ""
                 crashType = "Background CPU limit kill (likely) — \(String(format: "%.1f", window)) of 48 CPU-s used in the last 60 s at the last heartbeat\(cpu)"
-            } else if let cpu = heartbeatCPU, cpu >= 80 {
-                crashType = "Background CPU limit kill (possible) — CPU \(cpu)% at the last heartbeat"
-            } else if let mem = heartbeat?["footprintMB"] as? Int, let avail = heartbeat?["availMB"] as? Int,
-                      mem >= Self.footprintKillMB, avail < 1024 {
+            } else if let headroom = Self.footprintHeadroomMB(heartbeat),
+                      headroom.limit >= Self.footprintKillMB, headroom.available < 1024 {
+                // [T-crash-footprint-grade] `available` is what iOS left under
+                // the cap, so the footprint is limit − available: os_limit is
+                // the app's own jetsam limit and does NOT move with the
+                // heartbeat interval (a 2803 MB footprint read at 10 s here is
+                // the same number at 30 s), unlike footprint ≤ limit − available.
+                let mem = headroom.limit - headroom.available
+                let avail = headroom.available
                 // [T-crash-footprint-grade] A footprint near the per-process
                 // limit is a DIFFERENT kill from running out of CPU, and it is
                 // the one that leaves no CPU evidence: the process is killed at
@@ -724,7 +754,16 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
                 // the same moment is what separates "we grew" from "jetsam
                 // lowered our cap under pressure"; both are stated, since this
                 // is one heartbeat sample, not a JetsamEvent report.
-                crashType = "Background kill at high footprint (possible) — \(mem) MB at the last heartbeat, \(avail) MB left to the cap"
+                crashType = "Background kill at high footprint (possible) — \(mem) MB at the last heartbeat (os_limit \(headroom.limit) MB, \(avail) MB left to the cap)"
+            } else if let cpu = heartbeatCPU, cpu >= 80 {
+                // [T-crash-footprint-grade] Checked AFTER the footprint rule: a
+                // busy process is exactly how a footprint grows, so a CPU
+                // reading alone must not take authorship of the kill.
+                // [T-cpu-percent-zero] ...and it says how old the reading is
+                // when the last heartbeat had no usable span and carried the
+                // previous one forward.
+                let stale = (heartbeat?["cpuPercentAgeS"] as? Int).map { ", reading taken \($0)s earlier" } ?? ""
+                crashType = "Background CPU limit kill (possible) — CPU \(cpu)% at the last heartbeat\(stale)"
             } else if let lost = BackgroundKillClassifier.keepAliveLost(heartbeat?["keepAlive"] as? [String: Any]) {
                 // [T-crash-keepalive-heartbeat] Background time was running out
                 // at the last heartbeat and nothing was holding the app.
@@ -1369,18 +1408,39 @@ extension CrashReporter {
         let vm = ResourceSampler.vmInfo()
         hb["footprintMB"] = Int(vm.footprint >> 20)
         let avail = os_proc_available_memory()
+        // [T-crash-footprint-grade] os_limit = footprint + remaining. It does
+        // NOT move with the heartbeat interval, unlike `footprint ≤ limit −
+        // available`: the two together are the honest pair to grade on, and
+        // `footprintMB` stays for the timeline.
+        if let headroom = Self.footprintHeadroomMB(nil) {
+            hb["osLimitMB"] = headroom.limit
+        }
         // The classifier reads THIS value, not the marker's: the marker's copy
         // is from the last phase change, which can be minutes older than the
         // death. [T-crash-footprint-grade]
         hb["availMB"] = Int(avail >> 20)
         hb["threads"] = ResourceSampler.threadCount()
         let cpu = Self.processCPUSeconds()
-        if let last = lastHeartbeatCPU, cpu > 0 {
+        // [T-cpu-percent-zero] Two ways this read 0 at a moment of heavy burn:
+        // a heartbeat taken within 0.5 s of the previous one (no percent
+        // stored) and a span whose CPU did not change measurably. Either way
+        // the classifier saw "no CPU evidence" and fell through to the
+        // keep-alive / task rules, which then authored the kill. The previous
+        // reading is carried forward instead, with its age, so a reader can
+        // see it is stale rather than zero.
+        if let last = lastHeartbeatCPU, cpu >= last.cpuSeconds {
             let wall = now.timeIntervalSince(last.at)
             if wall > 0.5 {
                 // Percent of one core, as Instruments and the [CPUTop] log show it.
                 hb["cpuPercent"] = Int((cpu - last.cpuSeconds) / wall * 100)
+                if let prev = lastHeartbeatCPUPercent { lastHeartbeatCPUPercent = (prev.value, prev.at) }
             }
+        }
+        if let c = hb["cpuPercent"] as? Int {
+            lastHeartbeatCPUPercent = (c, now)
+        } else if let prev = lastHeartbeatCPUPercent {
+            hb["cpuPercent"] = prev.value
+            hb["cpuPercentAgeS"] = Int(now.timeIntervalSince(prev.at))
         }
         if cpu > 0 { lastHeartbeatCPU = (cpu, now) }
         hb["thermal"] = Self.thermalName(ProcessInfo.processInfo.thermalState)
@@ -1463,7 +1523,10 @@ extension CrashReporter {
         var out = "\n\n--- Last Heartbeat of the crashed run (written \(tf.string(from: at)), every \(Int(heartbeatInterval))s while running) ---"
         out += "\nApp state:        \(hb["appState"] as? String ?? "?") (sample: \(hb["reason"] as? String ?? "?"))"
         out += "\nFootprint:        \(hb["footprintMB"] as? Int ?? -1) MB, system avail \(hb["availMB"] as? Int ?? -1) MB"
-        if let cpu = hb["cpuPercent"] as? Int {
+        // [T-crash-footprint-grade] Whether the last sample was near the cap.
+        if let limit = hb["osLimitMB"] as? Int, limit > 0 {
+            out += " (os_limit \(limit) MB)"
+        }        if let cpu = hb["cpuPercent"] as? Int {
             out += "\nCPU (last ~10s):  \(cpu)% of one core"
         }
         out += "\nThreads:          \(hb["threads"] as? Int ?? -1)"
