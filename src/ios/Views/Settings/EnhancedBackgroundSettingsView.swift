@@ -84,6 +84,34 @@ struct EnhancedBackgroundSettingsView: View {
                 Text("Enables background audio playback for text-to-speech narration and music/audio playback while the app is in the background.")
             }
 
+            // [T-gov-visibility] What the governor is doing right now, next to
+            // the switches that decide whether it arms at all (location /
+            // continued task / background speak). Written from the same
+            // reading the crash heartbeat stores, so a kill report and what the
+            // user saw here agree.
+            Section {
+                if let gov = ISHKernel.shared.backgroundCPUGovernorStatus() as? [String: Any],
+                   let running = gov["running"] as? Bool, running {
+                    let use = gov["use"] as? Double ?? gov["windowCPU"] as? Double ?? 0
+                    let stall = gov["stall"] as? Double ?? 0
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(gov["zone"] as? String ?? "?") — \(String(format: "%.1f", use)) of 48 CPU-s in the last 60 s")
+                            .font(.body.monospacedDigit())
+                        Text(cpuUsageDetail(use: use, stall: stall))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text("Not throttling — the app is in the foreground, or nothing is keeping it alive in the background.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Background CPU Load")
+            } footer: {
+                Text("iOS stops an app that spends 48 CPU-seconds (80%) in any 60-second window while in the background. Minis brakes its Linux processes to stay under that line; a large unthrottled figure is burn that happened before the brake engaged.")
+            }
+
             // MARK: - Speech Settings
 
             Section {
@@ -374,4 +402,13 @@ final class SpeechPreviewPlayer: NSObject, ObservableObject, AVSpeechSynthesizer
                                        didCancel utterance: AVSpeechUtterance) {
         MainActor.assumeIsolated { releaseIntent() }
     }
+}
+
+// MARK: - Governor readout
+
+/// [T-gov-visibility] One line for the footer under the CPU readout.
+private func cpuUsageDetail(use: Double, stall: Double) -> String {
+    guard use > 0 else { return "No CPU billed in the window." }
+    let pct = Int((stall / use * 100).rounded())
+    return "\(String(format: "%.1f", stall)) CPU-s (\(pct)%) accumulated before the brake engaged."
 }
