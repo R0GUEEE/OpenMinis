@@ -16,6 +16,31 @@ enum TerminalColor: Equatable {
     case rgb(UInt8, UInt8, UInt8)
 }
 
+/// User-selectable ANSI palette for the terminal surface.
+enum TerminalTheme: String, CaseIterable, Identifiable {
+    case midnight
+    case paper
+    case phosphor
+    case amber
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .midnight: return AppLocalized("Midnight")
+        case .paper: return AppLocalized("Paper")
+        case .phosphor: return AppLocalized("Phosphor")
+        case .amber: return AppLocalized("Amber")
+        }
+    }
+
+    static let defaultsKey = "terminal.theme"
+
+    static var current: TerminalTheme {
+        TerminalTheme(rawValue: UserDefaults.standard.string(forKey: defaultsKey) ?? "midnight") ?? .midnight
+    }
+}
+
 /// Standard xterm 256-color palette
 struct TerminalPalette {
     static let colors: [UIColor] = {
@@ -63,11 +88,25 @@ struct TerminalPalette {
         return palette
     }()
 
-    /// Default foreground color (light gray)
-    static let defaultForeground = UIColor(red: 204/255, green: 204/255, blue: 204/255, alpha: 1)
+    /// Default foreground color for the selected terminal theme.
+    static var defaultForeground: UIColor {
+        switch TerminalTheme.current {
+        case .midnight: return UIColor(red: 204/255, green: 204/255, blue: 204/255, alpha: 1)
+        case .paper: return UIColor(red: 35/255, green: 38/255, blue: 43/255, alpha: 1)
+        case .phosphor: return UIColor(red: 145/255, green: 255/255, blue: 170/255, alpha: 1)
+        case .amber: return UIColor(red: 255/255, green: 190/255, blue: 105/255, alpha: 1)
+        }
+    }
 
-    /// Default background color (black)
-    static let defaultBackground = UIColor.black
+    /// Default background color for the selected terminal theme.
+    static var defaultBackground: UIColor {
+        switch TerminalTheme.current {
+        case .midnight: return .black
+        case .paper: return UIColor(red: 0.97, green: 0.97, blue: 0.95, alpha: 1)
+        case .phosphor: return UIColor(red: 0.015, green: 0.055, blue: 0.025, alpha: 1)
+        case .amber: return UIColor(red: 0.09, green: 0.055, blue: 0.02, alpha: 1)
+        }
+    }
 
     /// Resolve a TerminalColor to a UIColor
     static func resolve(_ color: TerminalColor, isForeground: Bool, bold: Bool = false) -> UIColor {

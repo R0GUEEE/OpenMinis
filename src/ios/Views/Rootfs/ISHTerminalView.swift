@@ -44,9 +44,12 @@ struct ISHTerminalView: View {
     /// [T-terminal-alt-key] Sticky Alt: the next key is sent ESC-prefixed.
     @State private var altActive = false
     @State private var keyboardActive = true
-    /// [T-terminal-font-size] Terminal text size, shared with the pinch
-    /// gesture and the toolbar menu. Read by TerminalCellMetrics.
+    /// Terminal text size, shared with the pinch gesture and toolbar.
     @AppStorage("terminal.fontSize") private var terminalFontSize: Double = 12
+    /// Palette choice; changing it rebuilds only the canvas, not the shell.
+    @AppStorage(TerminalTheme.defaultsKey) private var terminalTheme = TerminalTheme.midnight.rawValue
+    @State private var scrollOffset = 0
+    @State private var scrollToBottomToken = 0
     /// Whether the software keyboard is currently visible (separate from first
     /// responder state). On Mac Catalyst or iPad with external keyboard, the
     /// software keyboard can be hidden while the input view remains first
@@ -148,12 +151,13 @@ struct ISHTerminalView: View {
                 },
                 onFontSizeChange: { size in
                     terminalFontSize = Double(size)
-                }
+                },
+                scrollToBottomToken: scrollToBottomToken,
+                onScrollOffsetChange: { scrollOffset = $0 }
             )
-            // Changing the point size changes the cell metrics and the
-            // pre-resolved fonts, so the UIKit view is rebuilt for the new
-            // size. The emulator (and therefore the session) is untouched.
-            .id(terminalFontSize)
+            // Theme and point size rebuild the UIKit renderer, but the emulator
+            // and the running shell survive the identity change.
+            .id("\(terminalFontSize)-\(terminalTheme)")
 
             // Invisible keyboard input capture
             TerminalInputView(
@@ -174,7 +178,11 @@ struct ISHTerminalView: View {
         // It moves with the keyboard but does NOT affect the terminal's frame.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
-                MinisTerminalStatusStrip(host: terminalHost)
+                MinisTerminalStatusStrip(
+                    host: terminalHost,
+                    scrollOffset: scrollOffset,
+                    onJumpToBottom: { scrollToBottomToken += 1 }
+                )
                 TerminalKeyboardAccessory(
                     onInput: { data in viewModel.sendInput(data) },
                     ctrlActive: $ctrlActive,
@@ -192,7 +200,7 @@ struct ISHTerminalView: View {
                 )
             }
         }
-        .background(Color.black)
+        .background(Color(TerminalPalette.defaultBackground))
         .navigationTitle("Minis Shell")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -229,6 +237,16 @@ struct ISHTerminalView: View {
                             saveTranscript()
                         } label: {
                             Label(AppLocalized("Save Transcript to Shared"), systemImage: "folder.badge.plus")
+                        }
+                    }
+
+                    Section {
+                        Picker(selection: $terminalTheme) {
+                            ForEach(TerminalTheme.allCases) { theme in
+                                Text(theme.title).tag(theme.rawValue)
+                            }
+                        } label: {
+                            Label(AppLocalized("Terminal Theme"), systemImage: "circle.lefthalf.filled")
                         }
                     }
 

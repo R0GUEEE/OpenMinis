@@ -12,35 +12,46 @@ import SwiftUI
 
 struct MinisTerminalStatusStrip: View {
     @ObservedObject var host: MinisTerminalHost
+    var scrollOffset: Int = 0
+    var onJumpToBottom: (() -> Void)? = nil
 
     var body: some View {
         // Nothing to say is the common case: collapse completely so the
         // terminal keeps its full height.
-        if host.state.status.isEmpty && host.state.progress < 0 {
+        if host.state.status.isEmpty && host.state.progress < 0 && scrollOffset == 0 {
             EmptyView()
         } else {
-            VStack(alignment: .leading, spacing: 4) {
-                if host.state.progress >= 0 {
-                    ProgressView(value: host.state.progress)
-                        .progressViewStyle(.linear)
-                        .tint(.accentColor)
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    if host.state.progress >= 0 {
+                        ProgressView(value: host.state.progress)
+                            .progressViewStyle(.linear)
+                            .tint(.accentColor)
+                    }
+                    if !host.state.status.isEmpty {
+                        Text(host.state.status)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                 }
-                if !host.state.status.isEmpty {
-                    Text(host.state.status)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if scrollOffset > 0, let onJumpToBottom {
+                    Button(action: onJumpToBottom) {
+                        Label(AppLocalized("Live"), systemImage: "arrow.down.to.line")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityLabel(AppLocalized("Jump to live terminal"))
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .background(.regularMaterial)
-            // The bar is informational; taps belong to the terminal below.
-            .allowsHitTesting(false)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(AppLocalized("Shell status"))
+            .accessibilityElement(children: .contain)
         }
     }
 }

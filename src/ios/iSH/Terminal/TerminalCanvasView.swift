@@ -84,6 +84,12 @@ struct TerminalCanvasView: UIViewRepresentable {
     var onDoubleTap: (() -> Void)?
     /// Pinch-to-zoom result: the point size the user zoomed to.
     var onFontSizeChange: ((CGFloat) -> Void)?
+    /// When a scroll-to-bottom token changes, the coordinator jumps the
+    /// scroll view to the live prompt. The token avoids retaining UIKit views
+    /// in SwiftUI state.
+    var scrollToBottomToken: Int = 0
+    /// Reports the user's history offset for the status strip.
+    var onScrollOffsetChange: ((Int) -> Void)?
 
     func makeCoordinator() -> TerminalScrollCoordinator {
         TerminalScrollCoordinator(emulator: emulator, onResize: onResize, onPaste: onPaste)
@@ -98,6 +104,8 @@ struct TerminalCanvasView: UIViewRepresentable {
         container.onTap = onTap
         container.onDoubleTap = onDoubleTap
         container.onFontSizeChange = onFontSizeChange
+        context.coordinator.onScrollOffsetChange = onScrollOffsetChange
+        context.coordinator.scrollToBottomToken = scrollToBottomToken
         return container
     }
 
@@ -110,9 +118,15 @@ struct TerminalCanvasView: UIViewRepresentable {
         let coord = context.coordinator
         coord.onResize = onResize
         coord.onPaste = onPaste
+        coord.onScrollOffsetChange = onScrollOffsetChange
+        if coord.scrollToBottomToken != scrollToBottomToken {
+            coord.scrollToBottomToken = scrollToBottomToken
+            coord.containerView?.scrollToBottom(animated: true)
+        }
         container.onTap = onTap
         container.onDoubleTap = onDoubleTap
         container.onFontSizeChange = onFontSizeChange
+        container.applyTheme()
     }
 }
 
@@ -245,6 +259,7 @@ final class TerminalScrollContainerView: UIView {
     private var lastReportedRows: Int = 0
     private var lastRenderedVersion: UInt64 = UInt64.max
     private var hasScrolledToBottomOnce = false
+    private var appliedTheme: TerminalTheme?
     private var cancellable: AnyCancellable?
     var onTap: (() -> Void)?
     var onDoubleTap: (() -> Void)?
@@ -321,15 +336,16 @@ final class TerminalScrollContainerView: UIView {
 
         super.init(frame: .zero)
 
-        backgroundColor = .black
+        let terminalBackground = TerminalPalette.defaultBackground
+        backgroundColor = terminalBackground
 
         // Configure scroll view
-        scrollView.backgroundColor = .black
+        scrollView.backgroundColor = terminalBackground
         scrollView.delegate = coordinator
         scrollView.alwaysBounceVertical = true
         scrollView.showsVerticalScrollIndicator = true
         scrollView.showsHorizontalScrollIndicator = false
-        scrollView.indicatorStyle = .white
+        scrollView.indicatorStyle = TerminalTheme.current == .paper ? .black : .white
         scrollView.keyboardDismissMode = .none
         scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.delaysContentTouches = false
@@ -339,9 +355,11 @@ final class TerminalScrollContainerView: UIView {
         textView.isEditable = false
         textView.isSelectable = true
         textView.isScrollEnabled = false  // Outer scrollView handles scrolling
-        textView.backgroundColor = .black
-        // Use a visible selection highlight on dark background
-        textView.tintColor = UIColor(red: 0.4, green: 0.6, blue: 1.0, alpha: 1.0)
+        textView.backgroundColor = terminalBackground
+        // Selection remains visible on every palette, including the light one.
+        textView.tintColor = TerminalTheme.current == .paper
+            ? UIColor.systemBlue
+            : UIColor(red: 0.4, green: 0.6, blue: 1.0, alpha: 1.0)
         textView.textContainerInset = .zero
         textView.textContainer.lineFragmentPadding = 0
         textView.autocorrectionType = .no
@@ -573,6 +591,27 @@ final class TerminalScrollContainerView: UIView {
     private func isAtBottom() -> Bool {
         let maxOffsetY = scrollView.contentSize.height - scrollView.bounds.height
         return maxOffsetY <= 0 || scrollView.contentOffset.y >= maxOffsetY - 2
+    }
+
+    func applyTheme() {
+        let theme = TerminalTheme.current
+        guard appliedTheme != theme else { return }
+        appliedTheme = theme
+        let background = TerminalPalette.defaultBackground
+        backgroundColor = background
+        scrollView.backgroundColor = background
+        textView.backgroundColor = background
+        textView.tintColor = TerminalTheme.current == .paper
+            ? UIColor.systemBlue
+            : UIColor(red: 0.4, green: 0.6, blue: 1.0, alpha: 1.0)
+        scrollView.indicatorStyle = TerminalTheme.current == .paper ? .black : .white
+        // The frozen prefix stores resolved UIColor values. Invalidate it so
+        // old-theme attributed cells are rebuilt with the new palette.
+        frozenAttr = nil
+        frozenCount = 0
+        frozenHeadIndex = emulator.activeBuffer.scrollbackHeadIndex
+        lastRenderedVersion = UInt64.max
+        terminalDidUpdate()
     }
 
     func scrollToBottom(animated: Bool) {
@@ -1099,6 +1138,8 @@ final class TerminalScrollCoordinator: NSObject, UIScrollViewDelegate {
     private let emulator: TerminalEmulator
     var onResize: ((Int, Int) -> Void)?
     var onPaste: ((Data) -> Void)?
+    var onScrollOffsetChange: ((Int) -> Void)?
+    var scrollToBottomToken: Int = 0
     weak var containerView: TerminalScrollContainerView?
 
     init(emulator: TerminalEmulator, onResize: ((Int, Int) -> Void)?, onPaste: ((Data) -> Void)?) {
@@ -1112,11 +1153,13 @@ final class TerminalScrollCoordinator: NSObject, UIScrollViewDelegate {
         let maxOffsetY = scrollView.contentSize.height - scrollView.bounds.height
         if maxOffsetY <= 0 {
             emulator.scrollOffset = 0
+            onScrollOffsetChange?(0)
             return
         }
         let distanceFromBottom = maxOffsetY - scrollView.contentOffset.y
         let lineOffset = max(0, Int(distanceFromBottom / metrics.cellHeight))
         emulator.scrollOffset = lineOffset
+        onScrollOffsetChange?(lineOffset)
 
         containerView?.updateCursorOverlay()
     }
