@@ -189,6 +189,17 @@ final class TerminalEmulator: ObservableObject {
         return (history.map(Self.lineText) + buf.grid.map(Self.lineText)).joined(separator: "\n")
     }
 
+    /// Everything this terminal still holds, screen last.
+    ///
+    /// Used by the transcript actions (copy / share / save). The history is
+    /// bounded by the memory budget, so this is "what is still here", not
+    /// "everything that ever scrolled past" — saying so beats pretending.
+    func transcript() -> String {
+        let history = primaryBuffer.scrollback.map(Self.lineText)
+        let screen = primaryBuffer.grid.map(Self.lineText)
+        return (history + screen).joined(separator: "\n")
+    }
+
     /// Cursor position, 1-based like every terminal reports it.
     var cursorPosition: (row: Int, column: Int) {
         (activeBuffer.cursorRow + 1, activeBuffer.cursorCol + 1)

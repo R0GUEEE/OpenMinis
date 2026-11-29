@@ -13,6 +13,7 @@ import UIKit
 enum TerminalSheet: Identifiable {
     case fileBrowser
     case rootfsManagement
+    case palette
     case link(URL)
     case share(URL)
     case ask(MinisTerminalAsk)
@@ -21,6 +22,7 @@ enum TerminalSheet: Identifiable {
         switch self {
         case .fileBrowser: return "fileBrowser"
         case .rootfsManagement: return "rootfsManagement"
+        case .palette: return "palette"
         case .link(let url): return "link:\(url.absoluteString)"
         case .share(let url): return "share:\(url.path)"
         case .ask(let ask): return "ask:\(ask.id)"
@@ -57,6 +59,57 @@ struct ISHTerminalView: View {
     /// Track whether a sheet is presented so we can resign first responder
     /// and stop fighting with text fields inside the sheet.
     private var isSheetPresented: Bool { activeSheet != nil }
+
+    // MARK: - Transcript
+
+    /// "terminal-2026-11-29-1045.txt" — sortable, and obviously from here.
+    private func transcriptFileName() -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd-HHmmss"
+        return "terminal-\(formatter.string(from: Date())).txt"
+    }
+
+    private func copyTranscript() {
+        let text = viewModel.emulator.transcript()
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            terminalHost.flash(AppLocalized("The terminal is empty"))
+            return
+        }
+        UIPasteboard.general.string = text
+        terminalHost.flash(AppLocalized("Transcript copied"))
+    }
+
+    /// Writes the transcript into /var/minis/shared so the app, the Files app
+    /// and the agent can all see it. Returns nil when the write fails, which
+    /// the caller reports rather than opening an empty share sheet.
+    private func writeTranscript() -> URL? {
+        let text = viewModel.emulator.transcript()
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            terminalHost.flash(AppLocalized("The terminal is empty"))
+            return nil
+        }
+        let directory = AIChatViewModel.minisAppGroupRoot.appendingPathComponent("shared", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let file = directory.appendingPathComponent(transcriptFileName())
+            try text.write(to: file, atomically: true, encoding: .utf8)
+            return file
+        } catch {
+            terminalHost.flash(AppLocalized("Could not save the transcript"))
+            return nil
+        }
+    }
+
+    private func saveTranscript() {
+        guard let file = writeTranscript() else { return }
+        terminalHost.flash(AppLocalized("Saved to shared/\(file.lastPathComponent)"))
+    }
+
+    private func shareTranscript() {
+        guard let file = writeTranscript() else { return }
+        activeSheet = .share(file)
+    }
 
     /// Clamp a step of the toolbar text-size control to the supported range.
     private func adjustFontSize(by delta: Double) {
@@ -128,6 +181,7 @@ struct ISHTerminalView: View {
                     altActive: $altActive,
                     onShowFileBrowser: { activeSheet = .fileBrowser },
                     onShowRootfsManagement: { activeSheet = .rootfsManagement },
+                    onShowPalette: { activeSheet = .palette },
                     keyboardActive: $keyboardActive,
                     softwareKeyboardVisible: softwareKeyboardVisible,
                     onPaste: {
@@ -150,34 +204,65 @@ struct ISHTerminalView: View {
                 }
             }
             ToolbarItem(placement: .navigationBarTrailing) {
+                // One menu instead of a row of glyphs: the screen belongs to
+                // the terminal, and text size was the only thing there that
+                // anyone reaches for mid-command.
                 Menu {
                     Button {
-                        adjustFontSize(by: 1)
+                        activeSheet = .palette
                     } label: {
-                        Label(AppLocalized("Increase Text Size"), systemImage: "textformat.size.larger")
+                        Label(AppLocalized("Insert Command…"), systemImage: "text.insert")
                     }
-                    .keyboardShortcut("+", modifiers: .command)
-                    Button {
-                        adjustFontSize(by: -1)
-                    } label: {
-                        Label(AppLocalized("Decrease Text Size"), systemImage: "textformat.size.smaller")
+
+                    Section {
+                        Button {
+                            copyTranscript()
+                        } label: {
+                            Label(AppLocalized("Copy Transcript"), systemImage: "doc.on.doc")
+                        }
+                        Button {
+                            shareTranscript()
+                        } label: {
+                            Label(AppLocalized("Share Transcript…"), systemImage: "square.and.arrow.up")
+                        }
+                        Button {
+                            saveTranscript()
+                        } label: {
+                            Label(AppLocalized("Save Transcript to Shared"), systemImage: "folder.badge.plus")
+                        }
                     }
-                    .keyboardShortcut("-", modifiers: .command)
-                    Button {
-                        terminalFontSize = Double(TerminalCellMetrics.defaultFontSize)
-                    } label: {
-                        Label(AppLocalized("Default Text Size"), systemImage: "textformat.size")
+
+                    Section {
+                        Button {
+                            adjustFontSize(by: 1)
+                        } label: {
+                            Label(AppLocalized("Increase Text Size"), systemImage: "textformat.size.larger")
+                        }
+                        .keyboardShortcut("+", modifiers: .command)
+                        Button {
+                            adjustFontSize(by: -1)
+                        } label: {
+                            Label(AppLocalized("Decrease Text Size"), systemImage: "textformat.size.smaller")
+                        }
+                        .keyboardShortcut("-", modifiers: .command)
+                        Button {
+                            terminalFontSize = Double(TerminalCellMetrics.defaultFontSize)
+                        } label: {
+                            Label(AppLocalized("Default Text Size"), systemImage: "textformat.size")
+                        }
+                    }
+
+                    Section {
+                        Button(role: .destructive) {
+                            viewModel.clearScreen()
+                        } label: {
+                            Label(AppLocalized("Clear Screen"), systemImage: "paintbrush")
+                        }
                     }
                 } label: {
-                    Image(systemName: "textformat.size")
+                    Image(systemName: "ellipsis.circle")
                 }
-            }
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button {
-                    viewModel.clearScreen()
-                } label: {
-                    Image(systemName: "paintbrush")
-                }
+                .accessibilityLabel(AppLocalized("Terminal actions"))
             }
         }
         .onAppear {
@@ -250,6 +335,11 @@ struct ISHTerminalView: View {
                 NavigationStack { FileBrowserView() }
             case .rootfsManagement:
                 NavigationStack { RootfsManagementView() }
+            case .palette:
+                TerminalCommandPalette { text in
+                    // Inserted, never run: a mis-tap must not execute.
+                    viewModel.sendInput(Data(text.utf8))
+                }
             case .link(let url):
                 MinisLinkPreviewView(url: url, browserPool: nil)
             case .share(let url):

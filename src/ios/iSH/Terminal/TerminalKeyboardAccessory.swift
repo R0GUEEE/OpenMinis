@@ -23,6 +23,8 @@ struct TerminalKeyboardAccessory: View {
 
     /// Show rootfs management
     var onShowRootfsManagement: () -> Void
+    /// Opens the command palette. Optional so existing call sites compile.
+    var onShowPalette: (() -> Void)? = nil
 
     /// Whether the input view is first responder (controls keyboard input)
     @Binding var keyboardActive: Bool
@@ -137,6 +139,15 @@ struct TerminalKeyboardAccessory: View {
                 }
                 QuickCommandButton(label: "C-z", icon: "pause.circle") {
                     onInput(Data([0x1A])) // Ctrl+Z
+                }
+
+                // Insert a command — the fastest path to a long line on a
+                // phone keyboard, and the only way to reach the shell's own
+                // helpers without memorising them.
+                if let onShowPalette {
+                    QuickCommandButton(label: AppLocalized("Insert"), icon: "text.insert") {
+                        onShowPalette()
+                    }
                 }
 
                 // Files

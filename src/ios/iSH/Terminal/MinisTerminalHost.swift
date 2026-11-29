@@ -55,7 +55,25 @@ final class MinisTerminalHost: ObservableObject {
     /// ones are dropped.
     var isInteractive: Bool { attached != nil }
 
+    /// Monotonic token so a later flash is not cleared by an earlier timer.
+    private var flashToken = 0
+
     private init() {}
+
+    /// Shows a transient line in the status strip.
+    ///
+    /// Used for actions that have no other visible result — "copied",
+    /// "saved" — where silence would leave the user unsure the tap landed.
+    func flash(_ text: String, seconds: Double = 2.5) {
+        flashToken += 1
+        let token = flashToken
+        state.status = text
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard token == self.flashToken else { return }
+            self.state.status = ""
+        }
+    }
 
     // MARK: - Attachment
 
