@@ -20,7 +20,11 @@ final class TerminalBuffer {
     /// Scrollback history (oldest first)
     var scrollback: [[TerminalCell]] = []
     /// Maximum scrollback lines
-    let maxScrollback: Int
+    /// How many lines are kept above the screen. A `var` because the screen and
+    /// the history compete for the same memory: when the app is short of RAM
+    /// this shrinks, and the terminal gets longer again once it recovers.
+    /// Trimming happens on the next line that scrolls out, not eagerly.
+    var maxScrollback: Int
 
     /// Whether scrollback is enabled (disabled for alternate buffer)
     var scrollbackEnabled: Bool = true
@@ -203,14 +207,24 @@ final class TerminalBuffer {
     // MARK: - Scrolling
 
     /// Scroll the scroll region up by n lines (content moves up, new blank lines at bottom)
+    /// Drops whole blocks from the front until the limit is met (at least
+    /// one block per call, so an oversized trim cannot loop forever).
+    private func trimScrollback() {
+        let excess = scrollback.count - maxScrollback
+        guard excess > 0 else { return }
+        let drop = min(max(1, excess), scrollback.count)
+        scrollback.removeFirst(drop)
+        scrollbackHeadIndex += drop
+    }
+
     func scrollUp(_ n: Int) {
         for _ in 0..<n {
             if scrollbackEnabled {
                 scrollback.append(grid[scrollTop])
-                if scrollback.count > maxScrollback {
-                    scrollback.removeFirst()
-                    scrollbackHeadIndex += 1
-                }
+                // Trim in one go rather than per line: `removeFirst()` on a
+                // 2000-line array shifts every element, so shrinking one at a
+                // time during a `cat` of a big file is quadratic.
+                if scrollback.count > maxScrollback { trimScrollback() }
             }
             grid.remove(at: scrollTop)
             grid.insert(blankLine(), at: scrollBottom)

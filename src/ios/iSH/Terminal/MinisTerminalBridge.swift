@@ -96,7 +96,7 @@ enum MinisTerminalBridge {
             // minis-open, `MinisOpenURL;<url>` from its older form, and the
             // same after a tab became the field separator.
             let raw = payload.dropFirst("MinisOpenURL".count)
-                .trimmingCharacters(in: "=;\t")
+                .trimmingCharacters(in: CharacterSet(charactersIn: "=;\t"))
             guard !raw.isEmpty, let url = URL(string: decode(raw)) else { return nil }
             return .open(url)
         }

@@ -190,6 +190,18 @@ struct ISHTerminalView: View {
             // browser opens, loading forever". Cleared in .onDisappear.
             MinisOpenURLBroker.shared.terminalVisible = true
             terminalHost.attach(viewModel.emulator)
+            viewModel.emulator.refreshHistoryLimit()
+        }
+        // Keep the scrollback inside the memory the device can spare. Losing
+        // the app to a memory kill loses the shell and its jobs; losing a few
+        // hundred lines does not.
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            viewModel.emulator.refreshHistoryLimit(memoryWarning: true)
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIApplication.didBecomeActiveNotification)) { _ in
+            viewModel.emulator.refreshHistoryLimit()
         }
         .onDisappear {
             MinisOpenURLBroker.shared.terminalVisible = false

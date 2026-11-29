@@ -139,6 +139,35 @@ final class TerminalEmulator: ObservableObject {
         return result
     }
 
+    // MARK: - History budget
+
+    /// The history the terminal keeps, decided by how much memory the app is
+    /// allowed to use right now.
+    ///
+    /// On this platform RAM is the binding constraint, not disk: a 2000-line
+    /// history of a wide grid is tens of megabytes of cell arrays, and losing
+    /// the app to a jetsam kill loses far more than scrollback — the running
+    /// shell, its jobs and whatever it was doing. The history therefore
+    /// shrinks before the device comes under pressure, and grows back after.
+    static func currentHistoryLimit(memoryWarning: Bool = false) -> Int {
+        if memoryWarning { return 200 }
+        let available = ProcessInfo.processInfo.availableMemory
+        switch available {
+        case ..<Int64(300) * 1024 * 1024: return 400
+        case ..<Int64(800) * 1024 * 1024: return 1200
+        default: return 2000
+        }
+    }
+
+    /// Re-evaluates the limit. Cheap: it only changes a count, and the buffer
+    /// trims on its next scroll.
+    func refreshHistoryLimit(memoryWarning: Bool = false) {
+        let limit = Self.currentHistoryLimit(memoryWarning: memoryWarning)
+        primaryBuffer.maxScrollback = limit
+        // The alternate buffer never keeps history (full-screen programs own
+        // their own screen), so it is left alone.
+    }
+
     // MARK: - Text snapshot
 
     /// The visible screen as plain text, trailing blanks trimmed.

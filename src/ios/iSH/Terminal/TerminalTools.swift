@@ -2,6 +2,10 @@
 //  TerminalTools.swift
 //  MinisApp
 //
+//  Lives under iSH/Terminal because that folder is a synchronized group in the
+//  project, so a new file here needs no pbxproj entry (Agent/ is a classic
+//  group and every file under it is listed by hand).
+//
 //  The agent's window onto the terminal the user is actually using.
 //
 //    terminal_screen — what the live screen says, plus recent scrollback
