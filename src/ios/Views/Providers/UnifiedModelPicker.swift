@@ -620,6 +620,38 @@ struct UnifiedModelPicker: View {
 
     // MARK: - Body
 
+    @ViewBuilder
+    private var unavailableSection: some View {
+        if !unavailableMatches.isEmpty {
+            Section(AppLocalized("Unavailable — Provider Disabled")) {
+                ForEach(unavailableMatches) { match in
+                    Button {
+                        editingProvider = ProviderEditTarget(id: match.instance.id)
+                    } label: {
+                        HStack(spacing: 10) {
+                            providerDot(match.entry.model.provider)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(match.entry.model.displayName)
+                                    .foregroundStyle(.primary)
+                                Text(AppLocalized("\(match.instance.label) is disabled"))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Label(AppLocalized("Fix"), systemImage: "arrow.up.right")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.tint)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            } footer: {
+                Text(AppLocalized("These models match your search but cannot be selected until their provider is enabled. Tap one to open provider settings."))
+            }
+        }
+    }
+
     var body: some View {
         List {
             if let note = config.headerNote {
@@ -705,34 +737,7 @@ struct UnifiedModelPicker: View {
             ForEach(cappedEntriesByInstance, id: \.instance.id) { item in
                 instanceSection(item)
             }
-            if !unavailableMatches.isEmpty {
-                Section(AppLocalized("Unavailable — Provider Disabled")) {
-                    ForEach(unavailableMatches) { match in
-                        Button {
-                            editingProvider = ProviderEditTarget(id: match.instance.id)
-                        } label: {
-                            HStack(spacing: 10) {
-                                providerDot(match.entry.model.provider)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(match.entry.model.displayName)
-                                        .foregroundStyle(.primary)
-                                    Text(AppLocalized("\(match.instance.label) is disabled"))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Label(AppLocalized("Fix"), systemImage: "arrow.up.right")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.tint)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                } footer: {
-                    Text(AppLocalized("These models match your search but cannot be selected until their provider is enabled. Tap one to open provider settings."))
-                }
-            }
+            unavailableSection
 
             if !debouncedSearch.isEmpty, totalSearchMatches > Self.maxSearchResults {
                 Section {
