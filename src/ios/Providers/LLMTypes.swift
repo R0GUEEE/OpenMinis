@@ -171,6 +171,28 @@ struct LLMModel: Equatable, Hashable, Identifiable, Sendable, Codable {
         maxOutputTokens: 128_000
     )
 
+    /// [T-anthropic-fable52] Claude Fable 5.2, same family as Fable 5.1 above:
+    /// adaptive-thinking only (no manual budget — see the note on Fable 5.1),
+    /// 1M context / 128K output. Not in models-dev-api.json yet, same situation
+    /// as Opus 5.5 before its own snapshot caught up — `ThinkingLevelCatalog`
+    /// carries the `.max` ceiling rule so the picker doesn't silently fall back
+    /// to `.xhigh` (the Opus 5.5 trap).
+    ///
+    /// `AnthropicProvider.offThinking` and `parseClaudeVersion` need no change:
+    /// both are keyed on the parsed (major, minor) pair, so (5, 2) already
+    /// takes the same `.lowEffort` "thinking off" path as Fable 5.1 / Opus 5.5
+    /// ("Fable/Mythos 5+" in that table is deliberately open-ended). The
+    /// `claude-cli` UA floor is left at 2.1.280 (Opus 5.5's gate) — that is the
+    /// newest confirmed floor; bump it only once a real 400 shows a higher one
+    /// is required.
+    static let claudeFable52 = LLMModel(
+        id: "claude-fable-5-2",
+        displayName: "Claude Fable 5.2",
+        provider: "Anthropic",
+        contextWindow: 1_000_000,
+        maxOutputTokens: 128_000
+    )
+
     /// [T-anthropic-opus55] Adaptive-thinking only, like Fable 5.1 above: Opus
     /// 5.5 REJECTS `thinking.type: "disabled"` with
     ///   400 … not supported for this model
@@ -261,7 +283,7 @@ struct LLMModel: Equatable, Hashable, Identifiable, Sendable, Codable {
     )
 
     static let allAnthropic: [LLMModel] = [
-        .claudeFable51, .claudeFable5, .claudeOpus55, .claudeOpus5, .claudeOpus48, .claudeOpus46, .claudeSonnet55, .claudeSonnet5, .claudeSonnet46, .claudeHaiku45,
+        .claudeFable52, .claudeFable51, .claudeFable5, .claudeOpus55, .claudeOpus5, .claudeOpus48, .claudeOpus46, .claudeSonnet55, .claudeSonnet5, .claudeSonnet46, .claudeHaiku45,
     ]
 
     // MARK: - Gemini Models

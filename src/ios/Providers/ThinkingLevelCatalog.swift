@@ -67,6 +67,14 @@ enum ThinkingLevelCatalog {
         // `anthropic/claude-sonnet-5.5`: a rule can RAISE a ceiling above a
         // model's declared tiers, and such relays speak their own ladder.
         ({ Self.normalizedHasPrefix($0, "claude-sonnet-5-5") }, .max),
+        // [T-anthropic-fable52-ceiling] Claude Fable 5.2 — the Opus 5.5 trap
+        // again: `claude-fable-5-2` is not in models-dev-api.json (unlike
+        // `claude-fable-5` / `claude-fable-5-1`, which already declare
+        // low…max there), so without this rule `selectableThinkingLevels` is
+        // empty and the ceiling falls to `ruleTop ?? .xhigh`. Scoped to 5-2
+        // only, like the sonnet-5-5 rule above: fable-5 and fable-5-1 keep
+        // their catalog-derived ceiling.
+        ({ Self.normalizedHasPrefix($0, "claude-fable-5-2") }, .max),
         // [T-deepseek-flash-scope] GH#356. DeepSeek's ladder is
         // ["low","high","max"] — no xhigh, which it rejects the same way Ark's
         // seed models do.
