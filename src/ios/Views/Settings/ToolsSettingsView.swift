@@ -137,6 +137,7 @@ struct ToolsSettingsView: View {
                 Text(AppLocalized("Browse the web in the in-app browser: open pages, read them, click and type. Stable and on by default. When off, the tool is removed from every conversation — the model does not see it at all."))
             }
             userAskSections
+            ToolPolicySection()
             // [T-sub-agents-v1] No Agents section here, and deliberately not
             // even a read-only pointer row: the switch belongs to the Sub Agents
             // page, next to the definitions it governs.
@@ -212,4 +213,45 @@ extension AIChatViewModel {
     /// flipped still names a gated tool.
     static let toolsDisabledMessage =
         "This tool is turned off in the app's settings. Tell the user they can enable it there; do not retry."
+}
+
+// [T-tool-policy] Per-tool allow/deny. Rules live in ToolPolicy's storage key;
+// a tool with no rule stays allowed, so a fresh install behaves as before.
+struct ToolPolicySection: View {
+    @State private var rules: [ToolPolicyRule] = ToolPolicy.decode(
+        UserDefaults.standard.data(forKey: ToolPolicy.storageKey)
+    )
+
+    private static let builtInTools = [
+        "shell_execute", "file_read", "file_write", "file_edit",
+        "read_image", "memory_get", "memory_write", "browser_use",
+    ]
+
+    var body: some View {
+        Section {
+            ForEach(Self.builtInTools, id: \.self) { tool in
+                Toggle(tool, isOn: Binding(
+                    get: { decision(for: tool) == .allow },
+                    set: { setDecision($0 ? .allow : .deny, for: tool) }
+                ))
+            }
+        } header: {
+            Text(AppLocalized("Tool Policy"))
+        } footer: {
+            Text(AppLocalized("Turn a tool off to refuse every call to it. The model gets a refusal and does not retry. Plugin tools are not listed here yet."))
+        }
+    }
+
+    private func decision(for tool: String) -> ToolPolicyDecision {
+        ToolPolicy.evaluate(tool, rules: rules)
+    }
+
+    private func setDecision(_ decision: ToolPolicyDecision, for tool: String) {
+        rules.removeAll { $0.tool == tool }
+        // Allow is the default, so only a deny needs a rule.
+        if decision == .deny {
+            rules.append(ToolPolicyRule(tool: tool, decision: .deny))
+        }
+        UserDefaults.standard.set(ToolPolicy.encode(rules), forKey: ToolPolicy.storageKey)
+    }
 }

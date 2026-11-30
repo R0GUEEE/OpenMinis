@@ -390,6 +390,33 @@ extension AIChatViewModel {
             }
         }
 
+        // [T-tool-policy] User-configured deny rule (Settings › Agent Tools).
+        // Checked before preflight so a denied call never reaches its helper.
+        if ToolPolicy.isDenied(tu.name) {
+            let deniedMessage = ToolPolicy.refusalMessage(for: tu.name)
+            let uiMessage = AppLocalized("Blocked by tool policy")
+            if msgIdx < messages.count, blockIdx < messages[msgIdx].blocks.count {
+                messages[msgIdx].blocks[blockIdx].content = uiMessage
+                messages[msgIdx].blocks[blockIdx].toolStatus = .failed(message: uiMessage)
+            }
+            toolLoopDetector.record(
+                toolName: tu.name, params: tu.args,
+                result: nil, errorMessage: deniedMessage, toolCallId: tu.id
+            )
+            let deniedSnap = ToolSnapshot(type: .text, text: deniedMessage, mediaRef: nil, duration: nil)
+            let item = ToolSnapshotItem(
+                id: tu.id, toolName: tu.name, snapshot: deniedSnap,
+                mediaResolver: await ChatStore.shared.mediaFileURLResolver()
+            )
+            return ToolExecOutcome(
+                toolId: tu.id, toolName: tu.name,
+                resultPart: .toolResult(id: tu.id, name: tu.name, content: deniedMessage, isError: true),
+                snapshotEntry: (toolName: tu.name, snapshot: deniedSnap),
+                snapshotItem: item,
+                cancelled: false
+            )
+        }
+
         // Preflight: reject empty / missing-required-field tool calls.
         if let preflightError = Self.preflightValidateToolCall(name: tu.name, args: toolArgs, tools: tools) {
             let chunkRing = tu.inputChunkRing
