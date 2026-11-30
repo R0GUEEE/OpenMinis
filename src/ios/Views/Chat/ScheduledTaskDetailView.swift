@@ -698,6 +698,23 @@ struct ScheduledTaskDetailView: View {
                         .foregroundStyle(ScheduledAccent.color)
                 }
                 Spacer()
+                if !store.history.isEmpty {
+                    Menu {
+                        Button {
+                            UIPasteboard.general.string = historyCSV
+                            flash(AppLocalized("Run history copied"))
+                        } label: {
+                            Label(AppLocalized("Copy CSV"), systemImage: "doc.on.doc")
+                        }
+                        ShareLink(item: historyCSV, subject: Text(AppLocalized("Scheduled task run history"))) {
+                            Label(AppLocalized("Share CSV"), systemImage: "square.and.arrow.up")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityLabel(AppLocalized("Run history actions"))
+                }
             }
             if !store.historyLoaded {
                 ProgressView().frame(maxWidth: .infinity).padding(.vertical, 8)
@@ -717,6 +734,27 @@ struct ScheduledTaskDetailView: View {
         }
         .padding(14)
         .background(cardBackground)
+    }
+
+    /// Metadata-only CSV: no prompt or result content is included. Session
+    /// identifiers are included so an export can be correlated with its chat.
+    private var historyCSV: String {
+        func csv(_ value: String) -> String {
+            "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+        }
+        var rows = ["run,started_at,status,coalesced,session_id"]
+        let formatter = ISO8601DateFormatter()
+        for run in store.history {
+            let status = run.isRunning ? "running" : run.ok.map { $0 ? "success" : "failed" } ?? "unknown"
+            rows.append([
+                run.index.map { String($0) } ?? "",
+                formatter.string(from: run.at),
+                status,
+                String(run.coalesced),
+                run.sessionId ?? ""
+            ].map(csv).joined(separator: ","))
+        }
+        return rows.joined(separator: "\n")
     }
 
     private func historyRow(_ r: ScheduledFireRow) -> some View {
@@ -740,7 +778,7 @@ struct ScheduledTaskDetailView: View {
                     .lineLimit(1)
             }
             Spacer()
-            if r.isOtherSession, r.sessionId != nil {
+            if r.sessionId != nil {
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.tertiary)
@@ -750,7 +788,7 @@ struct ScheduledTaskDetailView: View {
         .contentShape(Rectangle())
 
         return Group {
-            if r.isOtherSession, let sid = r.sessionId {
+            if let sid = r.sessionId {
                 Button { openSession(sid) } label: { content }
                     .buttonStyle(.plain)
             } else {

@@ -45,6 +45,7 @@ struct FileBrowserView: View {
     @State private var previewingFile: FileItem?
     @State private var showImportPicker = false
     @State private var itemToDelete: FileItem?
+    @State private var searchText = ""
     @State private var moveOrCopyItem: FileItem?
     @State private var moveOrCopyMode: MoveOrCopyMode = .move
     @State private var successMessage = ""
@@ -66,6 +67,15 @@ struct FileBrowserView: View {
         let path = rootPath ?? RootfsManager.shared.rootfsPath
         self.highlightFileName = highlightFileName
         _viewModel = StateObject(wrappedValue: FileBrowserViewModel(rootPath: path, initialPath: initialPath, rootLabel: rootLabel))
+    }
+
+    /// Filter the current directory's already-loaded listing. Search is
+    /// deliberately non-recursive: it stays instant and never walks a large
+    /// rootfs on the main thread.
+    private var visibleItems: [FileItem] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return viewModel.items }
+        return viewModel.items.filter { $0.name.localizedCaseInsensitiveContains(query) }
     }
 
     var body: some View {
@@ -98,20 +108,25 @@ struct FileBrowserView: View {
                 Spacer()
                 ProgressView("Loading...")
                 Spacer()
-            } else if viewModel.items.isEmpty {
+            } else if visibleItems.isEmpty {
                 Spacer()
                 VStack(spacing: 12) {
-                    Image(systemName: "folder")
-                        .font(.system(size: 48))
+                    Image(systemName: searchText.isEmpty ? "folder" : "magnifyingglass")
+                        .font(.system(size: 42))
                         .foregroundColor(.secondary)
-                    Text("Empty folder")
+                    Text(searchText.isEmpty ? AppLocalized("Empty folder") : AppLocalized("No matching files"))
                         .foregroundColor(.secondary)
+                    if !searchText.isEmpty {
+                        Text(AppLocalized("Search is limited to this folder."))
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
                 }
                 Spacer()
             } else {
                 ScrollViewReader { proxy in
                     List {
-                        ForEach(viewModel.items) { item in
+                        ForEach(visibleItems) { item in
                             FileBrowserRow(item: item, viewModel: viewModel, itemToDelete: $itemToDelete) {
                                 if item.isDirectory {
                                     viewModel.navigateTo(item)
@@ -150,6 +165,7 @@ struct FileBrowserView: View {
         }
         .navigationTitle("Files")
         .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $searchText, prompt: AppLocalized("Search this folder"))
         // [T-ios-copy-abs-path-copied-toast] Self-dismissing "Copied" capsule.
         .overlay(alignment: .bottom) {
             if copiedToast {

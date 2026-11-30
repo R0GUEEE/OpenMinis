@@ -19,6 +19,40 @@ struct ProviderInstancesView: View {
     /// alert — a provider carries API keys and every model entry under it, so
     /// it must never be a one-swipe irreversible act.
     @State private var pendingDeleteInstance: ProviderInstance?
+    @State private var searchText = ""
+    @State private var statusFilter: ProviderStatusFilter = .all
+
+    private enum ProviderStatusFilter: String, CaseIterable, Identifiable {
+        case all, ready, disabled, needsSetup
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .all: return AppLocalized("All")
+            case .ready: return AppLocalized("Ready")
+            case .disabled: return AppLocalized("Disabled")
+            case .needsSetup: return AppLocalized("Needs Setup")
+            }
+        }
+    }
+
+    private var filteredInstances: [ProviderInstance] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        return store.instances.filter { instance in
+            let endpoint = instance.customBaseURL ?? ""
+            let haystack = "\(instance.label) \(endpoint) \(instance.providerType.displayName)".folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            let matchesText = terms.allSatisfy { haystack.contains($0.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)) }
+            let configured = instance.hasAnyCredential
+            let matchesStatus: Bool
+            switch statusFilter {
+            case .all: matchesStatus = true
+            case .ready: matchesStatus = instance.isEnabled && configured
+            case .disabled: matchesStatus = !instance.isEnabled
+            case .needsSetup: matchesStatus = instance.isEnabled && !configured
+            }
+            return matchesText && matchesStatus
+        }
+    }
 
     var body: some View {
         List {
@@ -28,7 +62,7 @@ struct ProviderInstancesView: View {
             // visibility"). Pure-voice vendors (ElevenLabs etc.) still appear here
             // too; they just have no usable text models, which is expected.
             ForEach(ProviderType.allCases, id: \.self) { type in
-                let instancesOfType = store.instances.filter { $0.providerType == type }
+                let instancesOfType = filteredInstances.filter { $0.providerType == type }
                 if !instancesOfType.isEmpty {
                     Section(type.displayName) {
                         ForEach(instancesOfType) { instance in
@@ -63,6 +97,7 @@ struct ProviderInstancesView: View {
                             }
                         }
                         .onMove { source, destination in
+                            guard searchText.isEmpty, statusFilter == .all else { return }
                             moveInstances(in: type, from: source, to: destination)
                         }
                     }
@@ -97,6 +132,22 @@ struct ProviderInstancesView: View {
                 }
             }
 
+            if !store.instances.isEmpty && filteredInstances.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.title2)
+                        .foregroundStyle(.secondary)
+                    Text(AppLocalized("No matching providers"))
+                        .font(.headline)
+                    Text(AppLocalized("Try a provider name, endpoint, or another status filter."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 28)
+                .listRowSeparator(.hidden)
+            }
+
             if store.instances.isEmpty {
                 Section {
                     VStack(spacing: 8) {
@@ -117,14 +168,21 @@ struct ProviderInstancesView: View {
         }
         .navigationTitle("Providers")
         .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $searchText, prompt: AppLocalized("Name, endpoint, or provider type"))
         .toolbar {
-            if !store.instances.isEmpty {
+            if !store.instances.isEmpty && searchText.isEmpty && statusFilter == .all {
                 ToolbarItem(placement: .topBarLeading) {
                     EditButton()
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Picker(AppLocalized("Filter Providers"), selection: $statusFilter) {
+                        ForEach(ProviderStatusFilter.allCases) { filter in
+                            Text(filter.title).tag(filter)
+                        }
+                    }
+                    Divider()
                     Button {
                         showAddProvider = true
                     } label: {

@@ -17,6 +17,11 @@ class StorageManagementViewModel: ObservableObject {
         var sessionCount: Int
         var freedBytes: Int64
     }
+    struct LargestOtherFile: Identifiable, Equatable {
+        let path: String
+        let bytes: Int64
+        var id: String { path }
+    }
 
     @Published var shellContainerSize: Int64 = 0
     @Published var chatDatabaseSize: Int64 = 0
@@ -30,6 +35,8 @@ class StorageManagementViewModel: ObservableObject {
     @Published var sharedDataSize: Int64 = 0
     @Published var staleRootfsSize: Int64 = 0
     @Published var otherSize: Int64 = 0
+    /// Bounded, read-only paths contributing to the residual "Other" bucket.
+    @Published private(set) var largestOtherFiles: [LargestOtherFile] = []
     @Published var containerTotalSize: Int64 = 0
     /// [T-storage-session-cache] Per-session sizes from the last full scan,
     /// kept current by re-measuring only what an action touched.
@@ -268,7 +275,13 @@ class StorageManagementViewModel: ObservableObject {
             var orphaned: Int64 = 0
             var sharedData: Int64 = 0
             var minisSizes: [String: Int64] = [:]
+            var largestOther: [LargestOtherFile] = []
             var total: Int64 = 0
+
+            func recordOther(_ path: String, _ size: Int64) {
+                guard size > 0 else { return }
+                largestOther.append(LargestOtherFile(path: path, bytes: size))
+            }
 
             // ---- Documents ----------------------------------------------------
             // alpine-rootfs is the live shell; `.alpine-rootfs-broken-<stamp>` is a
@@ -281,8 +294,9 @@ class StorageManagementViewModel: ObservableObject {
                     shell += size
                 } else if rel.hasPrefix(".alpine-rootfs-broken-") {
                     staleRootfs += size
+                } else {
+                    recordOther("Documents/" + rel, size)
                 }
-                // anything else in Documents falls through to `other`
             }
 
             // ---- Library ------------------------------------------------------
@@ -313,6 +327,8 @@ class StorageManagementViewModel: ObservableObject {
                     db += size
                 } else if rel.hasPrefix("Logs/") || rel.hasPrefix("Caches/") {
                     logsCaches += size
+                } else {
+                    recordOther("Library/" + rel, size)
                 }
             }
 
@@ -352,6 +368,7 @@ class StorageManagementViewModel: ObservableObject {
             let finalShell = shell, finalStale = staleRootfs, finalDB = db
             let finalLogs = logsCaches, finalTmp = tmpTotal, finalOrphaned = orphaned
             let finalShared = sharedData
+            let finalLargestOther = Array(largestOther.sorted { $0.bytes > $1.bytes }.prefix(12))
             let finalTotal = total
             storageLogger.info("📦 [Storage] full scan: \(rows.count) sessions, \(finalTotal) bytes in \(Int(Date().timeIntervalSince(started) * 1000))ms")
 
@@ -364,6 +381,7 @@ class StorageManagementViewModel: ObservableObject {
                 self.orphanedSessionSize = finalOrphaned
                 self.sharedDataSize = finalShared
                 self.otherSize = other
+                self.largestOtherFiles = finalLargestOther
                 self.containerTotalSize = finalTotal
                 self.ledger = ledger
                 self.isLoading = false
@@ -631,6 +649,31 @@ struct StorageManagementView: View {
                 Text("Overview")
             } footer: {
                 Text("Total is the app's full container size and should match the figure iOS Settings shows for Minis. \"Other\" covers everything not itemized above, so the categories always add up to the total.")
+            }
+
+            if !vm.largestOtherFiles.isEmpty {
+                Section {
+                    ForEach(vm.largestOtherFiles) { item in
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: "doc")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 18)
+                            Text(item.path)
+                                .font(.caption.monospaced())
+                                .textSelection(.enabled)
+                                .lineLimit(3)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Text(vm.format(item.bytes))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .fixedSize()
+                        }
+                    }
+                } header: {
+                    Text(AppLocalized("Largest Files in Other"))
+                } footer: {
+                    Text(AppLocalized("Read-only list of the largest files outside the categories above. These files are not deleted by cache cleanup."))
+                }
             }
 
             Section {
