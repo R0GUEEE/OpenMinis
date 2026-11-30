@@ -623,7 +623,7 @@ struct UnifiedModelPicker: View {
     @ViewBuilder
     private var unavailableSection: some View {
         if !unavailableMatches.isEmpty {
-            Section(AppLocalized("Unavailable — Provider Disabled")) {
+            Section {
                 ForEach(unavailableMatches) { match in
                     Button {
                         editingProvider = ProviderEditTarget(id: match.instance.id)
@@ -646,6 +646,8 @@ struct UnifiedModelPicker: View {
                     }
                     .buttonStyle(.plain)
                 }
+            } header: {
+                Text(AppLocalized("Unavailable — Provider Disabled"))
             } footer: {
                 Text(AppLocalized("These models match your search but cannot be selected until their provider is enabled. Tap one to open provider settings."))
             }
