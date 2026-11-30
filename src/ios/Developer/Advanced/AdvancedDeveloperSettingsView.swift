@@ -16,6 +16,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 struct AdvancedDeveloperSettingsView: View {
     @ObservedObject private var openCode = OpenCodeServerManager.shared
@@ -29,6 +30,36 @@ struct AdvancedDeveloperSettingsView: View {
     @State private var isWorking = false
     @State private var confirmInstallPackages = false
     @State private var confirmClearProfile = false
+
+    /// Safe support summary: guest facts and app service state only. Do not
+    /// include env vars, tokens, profile snippets, DNS or repository URLs.
+    private var diagnosticsReport: String {
+        let codeState: String
+        switch openCode.status {
+        case .disabled: codeState = "disabled"
+        case .stopped: codeState = "stopped"
+        case .starting: codeState = "starting"
+        case .running: codeState = "running"
+        case .failed(let message): codeState = "failed: \(message)"
+        }
+        return [
+            "Minis Advanced Diagnostics",
+            "Date: \(ISO8601DateFormatter().string(from: Date()))",
+            "iOS: \(ProcessInfo.processInfo.operatingSystemVersionString)",
+            "Container kernel: \(facts.kernel)",
+            "Distribution: \(facts.distribution)",
+            "Shell: \(facts.shell)",
+            "Packages: \(facts.packageCount)",
+            "Disk free: \(facts.diskFree)",
+            "Memory free: \(facts.memoryFree)",
+            "Processes: \(facts.processCount)",
+            "Container uptime: \(facts.uptime)",
+            "OpenCode: \(codeState)",
+            "OpenCode version: \(openCode.serverVersion ?? "unknown")",
+            "OpenCode port: \(openCode.port)",
+            "Plugins installed: \(store.plugins.count)"
+        ].joined(separator: "\n")
+    }
 
     var body: some View {
         List {
@@ -113,6 +144,14 @@ struct AdvancedDeveloperSettingsView: View {
                     Task { await load() }
                 } label: {
                     Label(AppLocalized("Refresh"), systemImage: "arrow.clockwise")
+                }
+                .font(.caption)
+                Button {
+                    UIPasteboard.general.string = diagnosticsReport
+                    resultMessage = AppLocalized("Diagnostics copied. Review the report before sharing it.")
+                    showResult = true
+                } label: {
+                    Label(AppLocalized("Copy Diagnostics"), systemImage: "doc.on.doc")
                 }
                 .font(.caption)
             }
@@ -230,6 +269,16 @@ struct AdvancedDeveloperSettingsView: View {
                 Label(AppLocalized("Tool visibility"), systemImage: "hammer")
             }
             NavigationLink {
+                AgentOptimizationSettingsView()
+            } label: {
+                Label(AppLocalized("Agent Optimization"), systemImage: "speedometer")
+            }
+            NavigationLink {
+                StorageManagementView()
+            } label: {
+                Label(AppLocalized("Storage Management"), systemImage: "internaldrive")
+            }
+            NavigationLink {
                 EnvironmentVariablesView()
             } label: {
                 Label(AppLocalized("Environment variables"), systemImage: "list.bullet.rectangle")
@@ -238,6 +287,11 @@ struct AdvancedDeveloperSettingsView: View {
                 ConfigAuditView()
             } label: {
                 Label(AppLocalized("Config change audit"), systemImage: "clock.arrow.circlepath")
+            }
+            NavigationLink {
+                StorageManagementView()
+            } label: {
+                Label(AppLocalized("Storage Management"), systemImage: "internaldrive")
             }
             NavigationLink {
                 LogManagementView()

@@ -427,7 +427,29 @@ final class LoggingManager: ObservableObject {
     /// date is older than this are deleted whenever a NEW daily log file is
     /// created (calendar-day rollover / first launch of a new day) — covers
     /// running logs, crash logs, and anything else `.log` in the directory.
-    private static let logRetentionDays = 15
+    static let retentionDaysKey = "logging.retentionDays"
+    static let defaultRetentionDays = 15
+    static let retentionChoices = [7, 15, 30, 90, 0]
+
+    /// 0 means keep until manually deleted. Unknown stored values fall back
+    /// to the established 15-day policy rather than disabling cleanup.
+    static var logRetentionDays: Int {
+        let stored = UserDefaults.standard.object(forKey: retentionDaysKey) as? Int
+            ?? defaultRetentionDays
+        return retentionChoices.contains(stored) ? stored : defaultRetentionDays
+    }
+
+    /// Run the same retention prune used at launch / log rotation now, e.g.
+    /// after the user chooses a shorter retention period.
+    func pruneLogsNow() async {
+        let directory = logDirectory
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                Self.pruneOldLogs(in: directory)
+                continuation.resume()
+            }
+        }
+    }
 
     /// The log's OWN date: parsed from the filename when it matches a known
     /// pattern (`minis-YYYY-MM-DD.log`, `crash-YYYYMMDD-HHmmss.log`) — the
@@ -450,7 +472,9 @@ final class LoggingManager: ObservableObject {
     }
 
     private static func pruneOldLogs(in directory: URL) {
-        let cutoff = Date().addingTimeInterval(-TimeInterval(logRetentionDays) * 24 * 3600)
+        let retentionDays = logRetentionDays
+        guard retentionDays > 0 else { return }
+        let cutoff = Date().addingTimeInterval(-TimeInterval(retentionDays) * 24 * 3600)
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(
             at: directory,
@@ -479,7 +503,7 @@ final class LoggingManager: ObservableObject {
             }
         }
         if !removed.isEmpty {
-            NSLog("[LoggingManager] pruned \(removed.count) log file(s) older than \(logRetentionDays)d: \(removed.joined(separator: ","))")
+            NSLog("[LoggingManager] pruned \(removed.count) log file(s) older than \(retentionDays)d: \(removed.joined(separator: ","))")
         }
     }
 

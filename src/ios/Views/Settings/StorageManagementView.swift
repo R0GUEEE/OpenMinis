@@ -176,30 +176,36 @@ class StorageManagementViewModel: ObservableObject {
 
     @Published var isClearingLogsAndCaches = false
 
-    /// [T-storage-clear-logs-caches] "Logs & Caches" used to be display-only:
-    /// users could see it grow but had nothing on this screen to reclaim it.
-    ///
-    /// Deliberately NOT a blind wipe of Library/Caches. On device it holds
-    /// `InputAttachments` (attachments sitting in an unsent composer draft),
-    /// CloudKit's and the system's own caches, and URLCache/WebKit stores that
-    /// are open while the app runs. So:
-    ///   * all logs (daily + crash) via LoggingManager, which also drops the
-    ///     open file handle so logging continues into a fresh file;
-    ///   * URLCache and WebKit's disk/fetch caches through their own APIs
-    ///     (cookies, local storage and logins are other data types and stay);
-    ///   * the app's own regenerable caches (`com.openminis.app.*`: model
-    ///     lists, models.dev), which are refetched on demand.
+    /// Remove only HTTP/WebKit disk caches. Cookies, local storage, saved
+    /// logins, user files and app logs are deliberately untouched.
     @MainActor
-    func clearLogsAndCaches() async {
+    func clearWebCachesOnly() async {
         guard !isClearingLogsAndCaches else { return }
         isClearingLogsAndCaches = true
         defer { isClearingLogsAndCaches = false }
+        await clearWebCaches()
+        load()
+    }
 
-        LoggingManager.shared.deleteAllLogs()
+    /// Remove only app-owned caches with a stable, regenerable prefix.
+    @MainActor
+    func clearAppCachesOnly() async {
+        guard !isClearingLogsAndCaches else { return }
+        isClearingLogsAndCaches = true
+        defer { isClearingLogsAndCaches = false }
+        await clearRegenerableAppCaches()
+        load()
+    }
+
+    @MainActor
+    private func clearWebCaches() async {
         URLCache.shared.removeAllCachedResponses()
         await WKWebsiteDataStore.default().removeData(
             ofTypes: [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeFetchCache],
             modifiedSince: .distantPast)
+    }
+
+    private func clearRegenerableAppCaches() async {
         await Task.detached(priority: .userInitiated) {
             let fm = FileManager.default
             let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -208,6 +214,19 @@ class StorageManagementViewModel: ObservableObject {
                 try? fm.removeItem(at: url)
             }
         }.value
+    }
+
+    /// Clear all app logs and the regenerable caches. The narrower controls
+    /// above let the user reclaim only web or app-generated caches instead.
+    @MainActor
+    func clearLogsAndCaches() async {
+        guard !isClearingLogsAndCaches else { return }
+        isClearingLogsAndCaches = true
+        defer { isClearingLogsAndCaches = false }
+
+        LoggingManager.shared.deleteAllLogs()
+        await clearWebCaches()
+        await clearRegenerableAppCaches()
         load()
     }
 
@@ -543,7 +562,11 @@ class StorageManagementViewModel: ObservableObject {
 
 struct StorageManagementView: View {
     @StateObject private var vm = StorageManagementViewModel()
+    @AppStorage(LoggingManager.retentionDaysKey) private var logRetentionDays = LoggingManager.defaultRetentionDays
     @State private var showClearLogsConfirmation = false
+    @State private var showClearWebCachesConfirmation = false
+    @State private var showClearAppCachesConfirmation = false
+    @State private var showPruneLogsConfirmation = false
     // [T-storage-session-cache] Multi-select on the Sessions list, Mail-style:
     // "Select" in the navigation bar, tap rows to tick them, act from the bar
     // at the bottom.
@@ -610,8 +633,40 @@ struct StorageManagementView: View {
                 Text("Total is the app's full container size and should match the figure iOS Settings shows for Minis. \"Other\" covers everything not itemized above, so the categories always add up to the total.")
             }
 
-            // [T-storage-clear-logs-caches]
             Section {
+                Picker(AppLocalized("Keep logs"), selection: $logRetentionDays) {
+                    ForEach(LoggingManager.retentionChoices, id: \.self) { days in
+                        Text(days == 0 ? AppLocalized("Never auto-delete") : AppLocalized("\(days) days"))
+                            .tag(days)
+                    }
+                }
+                Button {
+                    showPruneLogsConfirmation = true
+                } label: {
+                    Label(AppLocalized("Prune Logs Now"), systemImage: "scissors")
+                }
+                .disabled(logRetentionDays == 0)
+            } header: {
+                Text(AppLocalized("Log Retention"))
+            } footer: {
+                Text(AppLocalized("Automatic pruning runs when a new daily log is opened. Recent crash reports are protected for 24 hours. Choose Never to keep logs until you clear them manually."))
+            }
+
+            Section {
+                Button {
+                    showClearWebCachesConfirmation = true
+                } label: {
+                    Label(AppLocalized("Clear Web Caches"), systemImage: "globe")
+                }
+                .disabled(vm.isClearingLogsAndCaches)
+
+                Button {
+                    showClearAppCachesConfirmation = true
+                } label: {
+                    Label(AppLocalized("Clear Regenerable App Caches"), systemImage: "arrow.clockwise")
+                }
+                .disabled(vm.isClearingLogsAndCaches)
+
                 Button(role: .destructive) {
                     showClearLogsConfirmation = true
                 } label: {
@@ -626,8 +681,10 @@ struct StorageManagementView: View {
                     }
                 }
                 .disabled(vm.isClearingLogsAndCaches)
+            } header: {
+                Text(AppLocalized("Cleanup"))
             } footer: {
-                Text("Deletes all logs, including crash reports, and cached data such as model lists and web page caches. Logs older than 15 days are also deleted automatically. Chats, files and settings are not affected.")
+                Text(AppLocalized("Web cache clearing preserves cookies, local storage and saved logins. App cache clearing removes only regenerable Minis-owned cache files. Clear Logs & All Caches also removes diagnostic and crash logs; chats, shared files and settings are not affected."))
             }
 
             orphanCleanupSection
@@ -703,7 +760,36 @@ struct StorageManagementView: View {
             }
             Button("Cancel", role: .cancel) { }
         } message: {
-            Text("Crash reports are deleted too, so send any you need first. Chats, files and settings are not affected.")
+            Text(AppLocalized("Crash reports are deleted too, so send any you need first. Chats, files and settings are not affected."))
+        }
+        .confirmationDialog(AppLocalized("Clear Web Caches?"), isPresented: $showClearWebCachesConfirmation, titleVisibility: .visible) {
+            Button(AppLocalized("Clear Web Caches"), role: .destructive) {
+                Task { await vm.clearWebCachesOnly() }
+            }
+            Button(AppLocalized("Cancel"), role: .cancel) {}
+        } message: {
+            Text(AppLocalized("Clears cached web responses and page disk caches. Cookies, website data, saved logins and chats stay."))
+        }
+        .confirmationDialog(AppLocalized("Clear App Caches?"), isPresented: $showClearAppCachesConfirmation, titleVisibility: .visible) {
+            Button(AppLocalized("Clear App Caches"), role: .destructive) {
+                Task { await vm.clearAppCachesOnly() }
+            }
+            Button(AppLocalized("Cancel"), role: .cancel) {}
+        } message: {
+            Text(AppLocalized("Removes only Minis-owned regenerable caches, such as model catalogues. They will be downloaded again when needed."))
+        }
+        .confirmationDialog(AppLocalized("Prune Logs Now?"), isPresented: $showPruneLogsConfirmation, titleVisibility: .visible) {
+            Button(AppLocalized("Prune Logs"), role: .destructive) {
+                Task {
+                    await LoggingManager.shared.pruneLogsNow()
+                    await vm.load().value
+                }
+            }
+            Button(AppLocalized("Cancel"), role: .cancel) {}
+        } message: {
+            Text(logRetentionDays == 0
+                 ? AppLocalized("Automatic log deletion is disabled. Nothing will be pruned.")
+                 : AppLocalized("Logs older than \(logRetentionDays) days will be deleted. Files written in the last 24 hours are protected."))
         }
     }
 

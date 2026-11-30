@@ -53,7 +53,7 @@ private enum SettingsDestination: Hashable {
 
 /// Runtime ceilings exposed as app settings rather than debug-only constants.
 /// They apply to *new* work; changing them never kills an in-flight request.
-private struct AgentOptimizationSettingsView: View {
+struct AgentOptimizationSettingsView: View {
     @AppStorage("agent.optimization.sessionSlots") private var sessionSlots = ConcurrencyLimits.shippingSessionSlots
     @AppStorage("agent.optimization.childJobs") private var childJobs = ConcurrencyLimits.shippingChildJobsPerParent
     @AppStorage("agent.optimization.queuedDelegations") private var queuedDelegations = ConcurrencyLimits.shippingQueuedDelegationsPerParent
@@ -298,6 +298,8 @@ struct SettingsSheet: View {
     @State private var navPath = NavigationPath()
     @State private var showFeedbackDialog = false
     @State private var searchText = ""
+    @AppStorage("settings.pinnedTitles") private var pinnedTitlesRaw = ""
+    @AppStorage("settings.recentTitles") private var recentTitlesRaw = ""
 
     private var settingsIndex: [SettingsSearchEntry] {
         var entries: [SettingsSearchEntry] = [
@@ -342,13 +344,92 @@ struct SettingsSheet: View {
         }
     }
 
+    private var pinnedSettings: [SettingsSearchEntry] {
+        let byTitle = Dictionary(uniqueKeysWithValues: settingsIndex.map { ($0.title, $0) })
+        return pinnedTitlesRaw.split(separator: "\n").compactMap { byTitle[String($0)] }
+    }
+
+    private var recentSettings: [SettingsSearchEntry] {
+        let byTitle = Dictionary(uniqueKeysWithValues: settingsIndex.map { ($0.title, $0) })
+        return recentTitlesRaw.split(separator: "\n").compactMap { byTitle[String($0)] }.prefix(5).map { $0 }
+    }
+
+    private func isPinned(_ title: String) -> Bool {
+        pinnedTitlesRaw.split(separator: "\n").contains(Substring(title))
+    }
+
+    private func togglePinned(_ title: String) {
+        var titles = pinnedTitlesRaw.split(separator: "\n").map(String.init)
+        if let index = titles.firstIndex(of: title) { titles.remove(at: index) }
+        else { titles.insert(title, at: 0) }
+        pinnedTitlesRaw = titles.joined(separator: "\n")
+    }
+
+    private func recordRecent(_ destination: SettingsDestination) {
+        let title: String
+        if let entry = settingsIndex.first(where: { $0.destination == destination }) {
+            title = entry.title
+        } else {
+            switch destination {
+            case .providerDetail: title = "Manage Providers"
+            case .modelGroupDetail: title = "Model Groups"
+            case .mcpServerDetail: title = "MCP Integrations"
+            case .sshServer, .openCodeServer, .shellContainer: title = "Services"
+            default: return
+            }
+        }
+        let older = recentTitlesRaw.split(separator: "\n").map(String.init).filter { $0 != title }
+        recentTitlesRaw = ([title] + older).prefix(5).joined(separator: "\n")
+    }
+
+    private func trackRecent<Content: View>(
+        _ destination: SettingsDestination,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        content().onAppear { recordRecent(destination) }
+    }
+
+    private func settingsEntryRow(_ entry: SettingsSearchEntry) -> some View {
+        HStack(spacing: 8) {
+            NavigationLink(value: entry.destination) {
+                Label {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(entry.title).foregroundStyle(.primary)
+                        Text(entry.detail).font(.caption).foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: entry.icon).foregroundStyle(.tint)
+                }
+            }
+            .simultaneousGesture(TapGesture().onEnded { recordRecent(entry.destination) })
+            Button { togglePinned(entry.title) } label: {
+                Image(systemName: isPinned(entry.title) ? "star.fill" : "star")
+                    .foregroundStyle(isPinned(entry.title) ? .yellow : .secondary)
+                    .frame(width: 36, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isPinned(entry.title) ? AppLocalized("Remove from Favorites") : AppLocalized("Add to Favorites"))
+        }
+    }
+
     var body: some View {
         NavigationStack(path: $navPath) {
             List {
                 if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if !pinnedSettings.isEmpty {
+                        Section(AppLocalized("Favorites")) {
+                            ForEach(pinnedSettings) { settingsEntryRow($0) }
+                        }
+                    }
+                    if !recentSettings.isEmpty {
+                        Section(AppLocalized("Recently Opened")) {
+                            ForEach(recentSettings) { settingsEntryRow($0) }
+                        }
+                    }
                 Section {
                     NavigationLink {
-                        ProviderInstancesView()
+                        trackRecent(.providers) { ProviderInstancesView() }
                     } label: {
                         if #available(iOS 26, *) {
                             Label("Manage Providers", systemImage: "key.circle.fill")
@@ -358,13 +439,13 @@ struct SettingsSheet: View {
                     }
 
                     NavigationLink {
-                        ModelGroupsView()
+                        trackRecent(.modelGroups) { ModelGroupsView() }
                     } label: {
                         Label("Model Groups", systemImage: "gearshape.circle.fill")
                     }
 
                     NavigationLink {
-                        UsageStatsView()
+                        trackRecent(.usage) { UsageStatsView() }
                     } label: {
                         Label("Token Usage", systemImage: "chart.line.uptrend.xyaxis.circle.fill")
                     }
@@ -395,7 +476,7 @@ struct SettingsSheet: View {
 
                 Section("Appearance") {
                     NavigationLink {
-                        AppearanceSettingsView()
+                        trackRecent(.appearance) { AppearanceSettingsView() }
                     } label: {
                         Label {
                             Text("Appearance")
@@ -429,7 +510,7 @@ struct SettingsSheet: View {
 
                     // [T-tools-granular-switches] First row: per-tool switches.
                     NavigationLink {
-                        ToolsSettingsView()
+                        trackRecent(.tools) { ToolsSettingsView() }
                     } label: {
                         Label {
                             Text(AppLocalized("Agent Tools"))
@@ -445,7 +526,7 @@ struct SettingsSheet: View {
                     // are the tool surface (which tools exist) and the delegation
                     // surface (who runs a delegated task), so they read as a pair.
                     NavigationLink {
-                        HelperSettingsView()
+                        trackRecent(.helpers) { HelperSettingsView() }
                     } label: {
                         Label {
                             Text(AppLocalized("Sub Agents"))
@@ -464,7 +545,7 @@ struct SettingsSheet: View {
                         }
                     }
                     NavigationLink {
-                        SkillsManagementView()
+                        trackRecent(.skills) { SkillsManagementView() }
                     } label: {
                         Label {
                             Text("Skills")
@@ -477,7 +558,7 @@ struct SettingsSheet: View {
                         }
                     }
                     NavigationLink {
-                        PluginsManagementView()
+                        trackRecent(.plugins) { PluginsManagementView() }
                     } label: {
                         Label {
                             Text("Plugins")
@@ -490,7 +571,7 @@ struct SettingsSheet: View {
                         }
                     }
                     NavigationLink {
-                        SoulSettingsView()
+                        trackRecent(.soul) { SoulSettingsView() }
                     } label: {
                         Label {
                             Text("Soul")
@@ -503,7 +584,7 @@ struct SettingsSheet: View {
                         }
                     }
                     NavigationLink {
-                        MemoryManagementView()
+                        trackRecent(.memory) { MemoryManagementView() }
                     } label: {
                         Label {
                             Text("Memory")
@@ -516,7 +597,7 @@ struct SettingsSheet: View {
                         }
                     }
                     NavigationLink {
-                        MCPIntegrationsView()
+                        trackRecent(.mcpIntegrations) { MCPIntegrationsView() }
                     } label: {
                         Label {
                             Text("MCP Integrations")
@@ -529,7 +610,7 @@ struct SettingsSheet: View {
                         }
                     }
                     NavigationLink {
-                        MCPHostSettingsView()
+                        trackRecent(.mcpServer) { MCPHostSettingsView() }
                     } label: {
                         Label {
                             Text("MCP Server")
@@ -542,7 +623,7 @@ struct SettingsSheet: View {
                         }
                     }
                     NavigationLink {
-                        EnvironmentVariablesView()
+                        trackRecent(.environments) { EnvironmentVariablesView() }
                     } label: {
                         Label {
                             Text("Environment Variables")
@@ -558,7 +639,7 @@ struct SettingsSheet: View {
 
                 Section("Storage") {
                     NavigationLink {
-                        StorageManagementView()
+                        trackRecent(.storage) { StorageManagementView() }
                     } label: {
                         Label {
                             Text("Storage")
@@ -571,7 +652,7 @@ struct SettingsSheet: View {
                         }
                     }
                     NavigationLink {
-                        SharedFoldersSettingsView()
+                        trackRecent(.sharedFolders) { SharedFoldersSettingsView() }
                     } label: {
                         Label {
                             Text("Shared Folders")
@@ -584,7 +665,7 @@ struct SettingsSheet: View {
                         }
                     }
                     NavigationLink {
-                        MountedFoldersSettingsView()
+                        trackRecent(.mountedFolders) { MountedFoldersSettingsView() }
                     } label: {
                         Label {
                             Text("Mount External Folders")
@@ -600,7 +681,7 @@ struct SettingsSheet: View {
                         NavigationLink {
                             // v2 is the default sync engine; legacy v1
                             // settings page is unreachable from here.
-                            CloudSyncSettingsV2View()
+                            trackRecent(.cloudSync) { CloudSyncSettingsV2View() }
                         } label: {
                             Label {
                                 Text("iCloud Sync")
@@ -614,7 +695,7 @@ struct SettingsSheet: View {
                         }
                     }
                     NavigationLink {
-                        BackupAndRestoreView()
+                        trackRecent(.backup) { BackupAndRestoreView() }
                     } label: {
                         Label {
                             // Not just "Backup": this screen is both halves of
@@ -635,7 +716,7 @@ struct SettingsSheet: View {
 
                 Section("Permissions") {
                     NavigationLink {
-                        OffloadPermissionSettingsView()
+                        trackRecent(.permissions) { OffloadPermissionSettingsView() }
                     } label: {
                         Label {
                             Text("Permissions")
@@ -682,7 +763,7 @@ struct SettingsSheet: View {
 
                 Section("Logs") {
                     NavigationLink {
-                        LogManagementView()
+                        trackRecent(.logs) { LogManagementView() }
                     } label: {
                         Label {
                             Text("Logs")
@@ -698,7 +779,7 @@ struct SettingsSheet: View {
 
                 Section("About") {
                     NavigationLink {
-                        AboutView()
+                        trackRecent(.about) { AboutView() }
                     } label: {
                         Label {
                             Text("About Minis")
@@ -763,23 +844,8 @@ struct SettingsSheet: View {
                     .padding(.vertical, 28)
                     .listRowSeparator(.hidden)
                 } else {
-                    Section("Search Results") {
-                        ForEach(filteredSettings) { entry in
-                            NavigationLink(value: entry.destination) {
-                                Label {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(entry.title)
-                                            .foregroundStyle(.primary)
-                                        Text(entry.detail)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                } icon: {
-                                    Image(systemName: entry.icon)
-                                        .foregroundStyle(.tint)
-                                }
-                            }
-                        }
+                    Section(AppLocalized("Search Results")) {
+                        ForEach(filteredSettings) { settingsEntryRow($0) }
                     }
                 }
             }
@@ -804,50 +870,50 @@ struct SettingsSheet: View {
                 Group {
                     switch dest {
                 case .providers:
-                    ProviderInstancesView()
+                    trackRecent(.providers) { ProviderInstancesView() }
                 case .providerDetail(let id):
                     ProviderInstanceDetailView(instanceId: id)
                 case .services:
-                    BuiltInServicesView()
+                    trackRecent(.services) { BuiltInServicesView() }
                 case .sshServer:
-                    SSHServerSettingsView()
+                    trackRecent(.sshServer) { SSHServerSettingsView() }
                 case .openCodeServer:
-                    OpenCodeServerView()
+                    trackRecent(.openCodeServer) { OpenCodeServerView() }
                 case .shellContainer:
-                    RootfsManagementView()
+                    trackRecent(.shellContainer) { RootfsManagementView() }
                 case .plugins:
-                    PluginsManagementView()
+                    trackRecent(.plugins) { PluginsManagementView() }
                 case .backup:
-                    BackupAndRestoreView()
+                    trackRecent(.backup) { BackupAndRestoreView() }
                 case .cloudSync:
                     if #available(iOS 17.0, *) { CloudSyncSettingsV2View() }
-                    else { AboutView() }
+                    else { trackRecent(.about) { AboutView() } }
                 case .modelGroups:
-                    ModelGroupsView()
+                    trackRecent(.modelGroups) { ModelGroupsView() }
                 case .modelGroupDetail(let id):
                     ModelGroupDetailView(groupId: id)
                 case .usage:
-                    UsageStatsView()
+                    trackRecent(.usage) { UsageStatsView() }
                 case .skills:
-                    SkillsManagementView()
+                    trackRecent(.skills) { SkillsManagementView() }
                 case .soul:
-                    SoulSettingsView()
+                    trackRecent(.soul) { SoulSettingsView() }
                 case .tools:
-                    ToolsSettingsView()
+                    trackRecent(.tools) { ToolsSettingsView() }
                 case .agentOptimization:
-                    AgentOptimizationSettingsView()
+                    trackRecent(.agentOptimization) { AgentOptimizationSettingsView() }
                 case .helpers:
-                    HelperSettingsView()
+                    trackRecent(.helpers) { HelperSettingsView() }
                 case .mcpServer:
-                    MCPHostSettingsView()
+                    trackRecent(.mcpServer) { MCPHostSettingsView() }
                 case .memory:
-                    MemoryManagementView()
+                    trackRecent(.memory) { MemoryManagementView() }
                 case .storage:
-                    StorageManagementView()
+                    trackRecent(.storage) { StorageManagementView() }
                 case .mountedFolders:
-                    MountedFoldersSettingsView()
+                    trackRecent(.mountedFolders) { MountedFoldersSettingsView() }
                 case .sharedFolders:
-                    SharedFoldersSettingsView()
+                    trackRecent(.sharedFolders) { SharedFoldersSettingsView() }
                 case .logs:
                     // Pull a one-shot tab hint from the deep link router
                     // (e.g. `?tab=config-audit`). LogManagementView clears
@@ -856,26 +922,27 @@ struct SettingsSheet: View {
                     LogManagementView(initialTab: deepLink.pendingLogsTab ?? "logs")
                         .onAppear { deepLink.pendingLogsTab = nil }
                 case .appearance:
-                    AppearanceSettingsView()
+                    trackRecent(.appearance) { AppearanceSettingsView() }
                 case .background:
-                    EnhancedBackgroundSettingsView()
+                    trackRecent(.background) { EnhancedBackgroundSettingsView() }
                 case .about:
-                    AboutView()
+                    trackRecent(.about) { AboutView() }
                 case .environments:
-                    EnvironmentVariablesView()
+                    trackRecent(.environments) { EnvironmentVariablesView() }
                 case .permissions:
-                    OffloadPermissionSettingsView()
+                    trackRecent(.permissions) { OffloadPermissionSettingsView() }
                 case .advancedDeveloper:
-                    AdvancedDeveloperSettingsView()
+                    trackRecent(.advancedDeveloper) { AdvancedDeveloperSettingsView() }
                 // [T-mcp-oauth-deeplink] Detail = the list view told to open
                 // the server's edit sheet on appear; a deleted/unknown server
                 // just lands on the list (no crash, sensible fallback).
                 case .mcpIntegrations:
-                    MCPIntegrationsView()
+                    trackRecent(.mcpIntegrations) { MCPIntegrationsView() }
                 case .mcpServerDetail(let serverId):
-                    MCPIntegrationsView(initialEditServerId: serverId)
+                    trackRecent(.mcpIntegrations) { MCPIntegrationsView(initialEditServerId: serverId) }
                     }
                 }
+                .onAppear { recordRecent(dest) }
                 .modifier(SettingsStackHeadroomProbe())
             }
             .onAppear {
