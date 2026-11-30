@@ -504,36 +504,13 @@ final class SSHServerManager: ObservableObject {
         var process: String?
     }
 
-    /// True once the fakefs change tracker and the per-session path router
-    /// have been installed for this process. The chat boot path installs them
-    /// too; whichever boots the kernel first must do it, or sync and
-    /// /var/minis routing are silently missing for the whole session.
-    nonisolated(unsafe) private static var kernelHooksInstalled = false
-
     nonisolated private static func bootKernelIfNeeded() throws {
         guard RootfsManager.shared.isInstalled else {
             throw NSError(domain: "SSHServer", code: -20, userInfo: [
                 NSLocalizedDescriptionKey: "The Shell Container is not installed yet. Install it from Rootfs Management, then the SSH server can start."
             ])
         }
-        // Boot the shared kernel without auto-installing a rootfs: starting
-        // the app must not download one behind the user's back.
-        if !ISHKernel.shared.isBooted {
-            let rootPath = RootfsManager.shared.bootRootPath.path
-            let error = ISHKernel.shared.boot(withRootPath: rootPath)
-            if error < 0 {
-                throw NSError(domain: "SSHServer", code: Int(error), userInfo: [
-                    NSLocalizedDescriptionKey: "The Shell Container failed to boot (code \(error))."
-                ])
-            }
-            RootfsManager.shared.recordBootedRootPath(rootPath)
-        }
-        if !kernelHooksInstalled {
-            kernelHooksInstalled = true
-            installSessionFileChangeTracker(kernel: ISHKernel.shared)
-            MinisFsRouter.shared.installHook()
-        }
-        RootfsManager.shared.applyDefaultMountOverlay()
+        try ShellContainerBoot.ensureBooted()
     }
 
     /// Everything that must happen inside the guest before sshd can answer.

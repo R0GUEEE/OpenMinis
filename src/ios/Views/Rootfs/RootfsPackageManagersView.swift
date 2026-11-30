@@ -64,16 +64,23 @@ final class PackageManagersViewModel: ObservableObject {
             statuses[category] = Status(checking: true, installed: statuses[category]?.installed ?? false)
         }
 
-        guard ISHKernel.shared.isBooted else {
-            isRefreshing = false
-            for category in Self.categories {
-                statuses[category] = Status(checking: false, installed: false, version: nil,
-                                           error: AppLocalized("Shell Container is not running"))
-            }
-            return
-        }
-
         Task.detached(priority: .userInitiated) {
+            // Boot on demand: Settings is not a boot path, so the probe must
+            // start the container itself, or every manager reads as unknown.
+            do {
+                try ShellContainerBoot.ensureBooted()
+            } catch {
+                let message = error.localizedDescription
+                await MainActor.run {
+                    guard generation == self.refreshGeneration else { return }
+                    self.isRefreshing = false
+                    for category in Self.categories {
+                        self.statuses[category] = Status(checking: false, installed: false, version: nil,
+                                                        error: message)
+                    }
+                }
+                return
+            }
             let script = Self.probeScript
             let result = ISHShellExecutor.executeCommandSync(script, timeout: 30, lineCallback: nil)
             let parsed = Self.parseProbe(result.output)
@@ -93,17 +100,23 @@ final class PackageManagersViewModel: ObservableObject {
         guard installing == nil else { return }
         let packages = category.alpinePackages
         guard !packages.isEmpty else { return }
-        guard ISHKernel.shared.isBooted else {
-            message = AppLocalized("The Shell Container is not running yet. Open the terminal once, then try again.")
-            messageIsError = true
-            return
-        }
         installing = category
         message = nil
         messageIsError = false
         let command = "apk add --no-cache \(packages.joined(separator: " ")) 2>&1"
 
         Task.detached(priority: .userInitiated) {
+            do {
+                try ShellContainerBoot.ensureBooted()
+            } catch {
+                let bootMessage = error.localizedDescription
+                await MainActor.run {
+                    self.installing = nil
+                    self.message = bootMessage
+                    self.messageIsError = true
+                }
+                return
+            }
             let result = ISHShellExecutor.executeCommandSync(command, timeout: 900, lineCallback: nil)
             let tail = result.output
                 .split(separator: "\n")
