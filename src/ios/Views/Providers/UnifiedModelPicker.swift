@@ -314,6 +314,13 @@ struct UnifiedModelPicker: View {
     /// that produces identical input can skip re-publishing (and re-rendering).
     @State private var sectionsRevision: UInt?
     @State private var refreshTask: Task<Void, Never>?
+    @State private var unavailableSearchResults: [UnavailableModelMatch] = []
+
+    private struct UnavailableModelMatch: Identifiable {
+        let entry: ModelEntry
+        let instance: ProviderInstance
+        var id: String { entry.id }
+    }
 
     typealias InstanceSection = (instance: ProviderInstance, entries: [ModelEntry])
 
@@ -555,6 +562,34 @@ struct UnifiedModelPicker: View {
         return out
     }
 
+    private var unavailableMatches: [UnavailableModelMatch] { unavailableSearchResults }
+
+    /// Compute only after the debounced query changes, not on every SwiftUI
+    /// body pass. The picker can contain thousands of entries and the live
+    /// candidate section is deliberately cache-first.
+    private func rebuildUnavailableSearchResults() {
+        let query = debouncedSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { unavailableSearchResults = []; return }
+        let prefs = config.effectivePreferModality
+        let matches: [(match: UnavailableModelMatch, score: Int)] = store.modelEntries.compactMap { entry in
+            guard !entry.isHidden,
+                  config.candidateFilter?(entry) != false,
+                  config.isDisabled?(entry) != true,
+                  let instance = store.instance(for: entry.providerInstanceId),
+                  !instance.isEnabled else { return nil }
+            if let prefs, !prefs.isEmpty,
+               !matchesPreference(entry.model.capabilities.supportedModalities, prefs: prefs) { return nil }
+            let score = ModelSearchScorer.bestScore(
+                of: [entry.model.displayName, entry.model.id, instance.label], query: query.lowercased())
+            guard score > 0 else { return nil }
+            return (UnavailableModelMatch(entry: entry, instance: instance), score)
+        }
+        unavailableSearchResults = matches.sorted { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return ProviderConfigStore.releaseRankOrder(lhs.match.entry, rhs.match.entry)
+        }.prefix(20).map(\.match)
+    }
+
     /// Total matches before the cap — drives the "showing N of M" footer.
     private var totalSearchMatches: Int {
         filteredEntriesByInstance.reduce(0) { $0 + $1.entries.count }
@@ -670,6 +705,35 @@ struct UnifiedModelPicker: View {
             ForEach(cappedEntriesByInstance, id: \.instance.id) { item in
                 instanceSection(item)
             }
+            if !unavailableMatches.isEmpty {
+                Section(AppLocalized("Unavailable — Provider Disabled")) {
+                    ForEach(unavailableMatches) { match in
+                        Button {
+                            editingProvider = ProviderEditTarget(id: match.instance.id)
+                        } label: {
+                            HStack(spacing: 10) {
+                                providerDot(match.entry.model.provider)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(match.entry.model.displayName)
+                                        .foregroundStyle(.primary)
+                                    Text(AppLocalized("\(match.instance.label) is disabled"))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Label(AppLocalized("Fix"), systemImage: "arrow.up.right")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.tint)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } footer: {
+                    Text(AppLocalized("These models match your search but cannot be selected until their provider is enabled. Tap one to open provider settings."))
+                }
+            }
+
             if !debouncedSearch.isEmpty, totalSearchMatches > Self.maxSearchResults {
                 Section {
                     // Format string, not interpolation into the key: an
@@ -699,7 +763,7 @@ struct UnifiedModelPicker: View {
                     }
                     .padding(.vertical, 8)
                 }
-            } else if visibleGroups.isEmpty && cappedEntriesByInstance.isEmpty {
+            } else if visibleGroups.isEmpty && cappedEntriesByInstance.isEmpty && unavailableMatches.isEmpty {
                 emptySection
             }
 
@@ -743,11 +807,16 @@ struct UnifiedModelPicker: View {
             // already has its rows on this first frame; the rebuild is deferred.
             loadSections()
             seedCollapse()
+            rebuildUnavailableSearchResults()
             SystemVoiceCatalog.startObservingVoiceChanges()
         }
         .onDisappear { refreshTask?.cancel() }
         .onChange(of: sections == nil) { _ in seedCollapse() }
-        .onChange(of: store.configRevision) { _ in loadSections() }
+        .onChange(of: store.configRevision) { _ in
+            loadSections()
+            rebuildUnavailableSearchResults()
+        }
+        .onChange(of: debouncedSearch) { _ in rebuildUnavailableSearchResults() }
         .onChange(of: systemVoiceRoster.revision) { _ in
             sectionsRevision = nil
             loadSections()

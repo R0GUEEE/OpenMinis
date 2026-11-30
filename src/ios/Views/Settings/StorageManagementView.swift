@@ -605,6 +605,28 @@ struct StorageManagementView: View {
         let bytes: Int64
     }
 
+    /// A text-only report is easy to paste into support and deliberately
+    /// includes paths/sizes, not file contents or session message text.
+    private var storageReport: String {
+        var lines = [
+            "Minis Storage Report",
+            "Generated: \(ISO8601DateFormatter().string(from: Date()))",
+            "Container total: \(vm.format(vm.containerTotalSize))",
+            "Shell Container: \(vm.format(vm.shellContainerSize))",
+            "Chat database: \(vm.format(vm.chatDatabaseSize))",
+            "Session files: \(vm.format(vm.totalSessionSize))",
+            "Logs & caches: \(vm.format(vm.logsAndCachesSize))",
+            "Temporary files: \(vm.format(vm.temporarySize))",
+            "Orphaned session files: \(vm.format(vm.orphanedSessionSize))",
+            "Shared data: \(vm.format(vm.sharedDataSize))",
+            "Stale shell leftovers: \(vm.format(vm.staleRootfsSize))",
+            "Other: \(vm.format(vm.otherSize))",
+            "Largest files in Other:"
+        ]
+        lines.append(contentsOf: vm.largestOtherFiles.map { "  \(vm.format($0.bytes))  \($0.path)" })
+        return lines.joined(separator: "\n")
+    }
+
     /// [T-storage-orphan-cleanup] The page plus the two alerts of the orphan
     /// clean-up. They hang here and not on `storageContent`'s own chain: with
     /// five alerts on one expression the type checker gave up on it.
@@ -644,6 +666,10 @@ struct StorageManagementView: View {
                     Spacer()
                     Text(vm.format(vm.containerTotalSize))
                         .fontWeight(.semibold)
+                }
+                ShareLink(item: storageReport, subject: Text(AppLocalized("Minis Storage Report"))) {
+                    Label(AppLocalized("Share Storage Report"), systemImage: "square.and.arrow.up")
+                        .font(.caption.weight(.medium))
                 }
             } header: {
                 Text("Overview")

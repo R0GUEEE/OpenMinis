@@ -484,6 +484,8 @@ struct ScheduledTaskDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var promptExpanded = false
     @State private var confirmCancel = false
+    @State private var pendingRetry: ScheduledFireRow?
+    @State private var retryMessage: String?
     @State private var copiedToast: String?
     @State private var now = Date()
 
@@ -531,6 +533,37 @@ struct ScheduledTaskDetailView: View {
             Button(AppLocalized("Keep"), role: .cancel) {}
         } message: {
             Text("It won't run again.", comment: "Scheduled task detail: cancel confirmation message")
+        }
+        .confirmationDialog(AppLocalized("Retry this failed run?"), isPresented: Binding(
+            get: { pendingRetry != nil },
+            set: { if !$0 { pendingRetry = nil } }
+        ), titleVisibility: .visible) {
+            Button(AppLocalized("Retry Once")) { retryFailedRun() }
+            Button(AppLocalized("Cancel"), role: .cancel) { pendingRetry = nil }
+        } message: {
+            Text(AppLocalized("This starts a new one-shot run with the same prompt and target. The failed run remains in history. It may repeat actions the task completed before failing."))
+        }
+        .alert(AppLocalized("Scheduled Task"), isPresented: Binding(
+            get: { retryMessage != nil },
+            set: { if !$0 { retryMessage = nil } }
+        )) {
+            Button(AppLocalized("OK"), role: .cancel) { retryMessage = nil }
+        } message: {
+            Text(retryMessage ?? "")
+        }
+    }
+
+    private func retryFailedRun() {
+        guard let failed = pendingRetry, let index = failed.index else {
+            pendingRetry = nil
+            retryMessage = AppLocalized("This failed run cannot be retried because its live task configuration is no longer available.")
+            return
+        }
+        pendingRetry = nil
+        if ScheduledJobRunner.retryFailedRun(jobId: store.callback.jobId, failedRunIndex: index) != nil {
+            retryMessage = AppLocalized("A one-shot retry has been queued. Its result will appear as a separate run.")
+        } else {
+            retryMessage = AppLocalized("Retry is unavailable while the task is running, or its configuration is no longer available.")
         }
     }
 
@@ -793,6 +826,22 @@ struct ScheduledTaskDetailView: View {
                     .buttonStyle(.plain)
             } else {
                 content
+            }
+        }
+        .contextMenu {
+            if r.ok == false, r.index != nil {
+                Button {
+                    pendingRetry = r
+                } label: {
+                    Label(AppLocalized("Retry Failed Run…"), systemImage: "arrow.clockwise")
+                }
+            }
+            if let sid = r.sessionId {
+                Button {
+                    openSession(sid)
+                } label: {
+                    Label(AppLocalized("Open Resulting Session"), systemImage: "bubble.left.and.bubble.right")
+                }
             }
         }
     }

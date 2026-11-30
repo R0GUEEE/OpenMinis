@@ -198,6 +198,39 @@ enum ScheduledJobRunner {
         ScheduledFireClaim.canRunNow(runNowFacts(job))
     }
 
+    /// Create a new one-shot execution from a failed fire. The failed history
+    /// row is never rewritten; the retry gets its own job id and history, so
+    /// logs remain truthful. Only retries a fire still present in the live
+    /// in-memory log (persisted history alone is not enough to reconstruct all
+    /// job configuration safely).
+    @discardableResult
+    static func retryFailedRun(jobId: String, failedRunIndex: Int) -> String? {
+        let registry = AgentJobRegistry.shared
+        guard let original = registry.job(id: jobId),
+              let prompt = original.prompt, !prompt.isEmpty,
+              original.fireLog.contains(where: { $0.index == failedRunIndex && $0.ok == false }),
+              !original.fireInFlight,
+              !ScheduledTaskDetailStore.isProcessingNow(original),
+              !isQueuedNow(original) else { return nil }
+
+        let retry = registry.register(
+            title: "Retry · \(original.title)",
+            label: original.label.map { "retry-\($0)-\(failedRunIndex)" },
+            origin: original.origin,
+            trigger: .immediate,
+            target: original.target,
+            prompt: prompt,
+            then: original.then)
+        retry.modelEntryId = original.modelEntryId
+        retry.presetToolCall = original.presetToolCall
+        retry.creatorSessionId = original.creatorSessionId
+        retry.thinkingLevel = original.thinkingLevel
+        retry.progressLevel = original.progressLevel
+        arm(retry)
+        logger.info("[Sched] retry failed run job=\(jobId.prefix(8)) run=\(failedRunIndex) retry=\(retry.id.prefix(8))")
+        return retry.id
+    }
+
     /// "Run now" from the chat's timer pill: fire the run the pill is counting
     /// down to, immediately, through the armed timer's own loop (no separate
     /// execution path). The decision is re-made here from the live job, not
