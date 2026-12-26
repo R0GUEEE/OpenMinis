@@ -3,7 +3,7 @@
 # bundled with Minis, when the installed build matches none of the AOT images
 # linked into the app. Run by the app (AOJITSettingsModel.restore) after the
 # user confirmed; the .apk files next to this script are the original signed
-# Alpine 3.25 packages (the Alpine repository no longer carries them).
+# Alpine 3.21.0 packages (the Alpine repository no longer carries them).
 #
 # usage: restore.sh <dir with the bundled .apk files> <package>...
 #

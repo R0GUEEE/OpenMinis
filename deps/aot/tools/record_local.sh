@@ -3,8 +3,8 @@
 # taken from ish-arm64's image sets, because they must match the app's bundled
 # rootfs exactly.
 #
-#   libcrypto3 3.5.10-r0, libssl3 3.5.10-r0   tls_train.sh  on rootfs A + python3 py3-requests
-#   pcre2 10.49-r0                        workloads/pcre_train.sh on rootfs A + git ripgrep
+#   libcrypto 3.3.2-r4, libssl 3.3.2-r4   tls_train.sh  on rootfs A + python3 py3-requests
+#   pcre2 10.43-r0                        workloads/pcre_train.sh on rootfs A + git ripgrep
 #
 # Usage: deps/aot/tools/record_local.sh [libcrypto libssl pcre2]   (default: all three)
 #   WORK=<dir>        scratch (default $TMPDIR/minis-aot-rec), ~1.5 GB
@@ -35,9 +35,9 @@ step() { echo; echo "==> $*"; }
 #   file | record substring | translation floor | guest workload | ok markers
 spec() {
     case "$1" in
-        libcrypto) echo "aot_libcrypto_3.5.10-r0.S|libcrypto.so|15000|/tmp/aojit/net/tls_train.sh|agent-cold-ok tls-train-ok" ;;
-        libssl)    echo "aot_libssl_3.5.10-r0.S|libssl.so|5800|/tmp/aojit/net/tls_train.sh|agent-cold-ok tls-train-ok" ;;
-        pcre2)     echo "aot_pcre2_10.49-r0.S|libpcre2-8.so|4100|/tmp/aojit/minis/pcre_train.sh|pcre-train-ok" ;;
+        libcrypto) echo "aot_libcrypto_3.3.2-r4.S|libcrypto.so|15000|/tmp/aojit/net/tls_train.sh|agent-cold-ok tls-train-ok" ;;
+        libssl)    echo "aot_libssl_3.3.2-r4.S|libssl.so|5800|/tmp/aojit/net/tls_train.sh|agent-cold-ok tls-train-ok" ;;
+        pcre2)     echo "aot_pcre2_10.43-r0.S|libpcre2-8.so|4100|/tmp/aojit/minis/pcre_train.sh|pcre-train-ok" ;;
         *) return 1 ;;
     esac
 }
@@ -63,7 +63,7 @@ echo "recorder abi $ABI_REC; images in $OUT: ${ABI_IMG:-none}"
 g 'echo nameserver 223.5.5.5 > /etc/resolv.conf; apk update >/dev/null 2>&1; apk add python3 py3-requests git ripgrep >/dev/null 2>&1; true'
 V=$(g 'apk info -v 2>/dev/null | grep -E "^(libcrypto3|libssl3|py3-requests|pcre2)-[0-9]" | sort | tr "\n" " "')
 echo "guest: $V"
-echo "$V" | grep -q "libcrypto3-3.5.10-r0" && echo "$V" | grep -q "libssl3-3.5.10-r0" || fail "rootfs A no longer has OpenSSL 3.5.10-r0: $V"
+echo "$V" | grep -q "libcrypto3-3.3.2-r4" && echo "$V" | grep -q "libssl3-3.3.2-r4" || fail "rootfs A no longer has OpenSSL 3.3.2-r4: $V"
 echo "$V" | grep -q "py3-requests-" || fail "py3-requests missing: agent_cold.sh would FAIL and the TLS images would lose the verification path"
 
 step "📂 workloads and host-made certificates"
