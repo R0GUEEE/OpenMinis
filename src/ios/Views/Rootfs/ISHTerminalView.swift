@@ -17,6 +17,7 @@ struct ISHTerminalView: View {
     @StateObject private var viewModel = ISHTerminalViewModel()
     @State private var showFileBrowser = false
     @State private var showRootfsManagement = false
+    @State private var showTerminalSettings = false
     @State private var ctrlActive = false
     @State private var keyboardActive = true
     /// Whether the software keyboard is currently visible (separate from first
@@ -250,7 +251,12 @@ struct ISHTerminalView: View {
                         Label(AppLocalized("Find"), systemImage: "magnifyingglass")
                     }
                     Divider()
-                    Button(role: .destructive) {
+                    Button {
+                        showTerminalSettings = true
+                    } label: {
+                        Label(AppLocalized("Terminal Settings"), systemImage: "textformat.size")
+                    }
+                    Divider()
                         viewModel.clearScreen()
                     } label: {
                         Label(AppLocalized("Clear Screen"), systemImage: "paintbrush")
@@ -304,6 +310,11 @@ struct ISHTerminalView: View {
         .sheet(isPresented: $showRootfsManagement) {
             NavigationStack {
                 RootfsManagementView()
+            }
+        }
+        .sheet(isPresented: $showTerminalSettings) {
+            NavigationStack {
+                TerminalSettingsView()
             }
         }
         // In-app WKWebView preview for URLs emitted by `minis-open` via

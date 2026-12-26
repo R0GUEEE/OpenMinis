@@ -20,8 +20,13 @@ struct TerminalCellMetrics {
     let descent: CGFloat
     let font: CTFont
 
-    static let fontSize: CGFloat = 12
     static let fontName = "Menlo"
+
+    /// Font size in points, read once when the terminal metrics are first built.
+    /// `TerminalPreferences` holds the user's choice; the default keeps the old 12 pt.
+    static var fontSize: CGFloat {
+        CGFloat(TerminalPreferences.fontSize())
+    }
 
     static let shared: TerminalCellMetrics = {
         let font = CTFontCreateWithName(fontName as CFString, fontSize, nil)
@@ -290,10 +295,10 @@ final class TerminalScrollContainerView: UIView {
 
         super.init(frame: .zero)
 
-        backgroundColor = .black
+        backgroundColor = UIColor(TerminalPreferences.theme().background)
 
         // Configure scroll view
-        scrollView.backgroundColor = .black
+        scrollView.backgroundColor = UIColor(TerminalPreferences.theme().background)
         scrollView.delegate = coordinator
         scrollView.alwaysBounceVertical = true
         scrollView.showsVerticalScrollIndicator = true
@@ -308,7 +313,7 @@ final class TerminalScrollContainerView: UIView {
         textView.isEditable = false
         textView.isSelectable = true
         textView.isScrollEnabled = false  // Outer scrollView handles scrolling
-        textView.backgroundColor = .black
+        textView.backgroundColor = UIColor(TerminalPreferences.theme().background)
         // Use a visible selection highlight on dark background
         textView.tintColor = UIColor(red: 0.4, green: 0.6, blue: 1.0, alpha: 1.0)
         textView.textContainerInset = .zero
