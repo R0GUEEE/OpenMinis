@@ -112,7 +112,7 @@ LAME, so LAME must exist first or MP3 encoding is silently dropped:
 What each produces:
 
 - **`build_lame.sh`** — LAME 3.100 as a static library for arm64.
-- **`build_ffmpeg.sh`** — FFmpeg 6.1.2 as per-library `.framework` bundles plus
+- **`build_ffmpeg.sh`** — FFmpeg 6.1.7 as per-library `.framework` bundles plus
   an umbrella `FFmpeg.framework`. Configured **LGPL**: do not add
   `--enable-gpl` or `--enable-nonfree` — see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 - **`build_ish.sh`** — `libish`, `libish_emu`, `libfakefs` from the `deps/ish`

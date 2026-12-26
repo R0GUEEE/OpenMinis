@@ -258,7 +258,7 @@ final class MirrorSpeedTestViewModel: ObservableObject {
         let content: String
         switch category {
         case .alpine:
-            content = "\(mirror.baseURL)v3.21/main\n\(mirror.baseURL)v3.21/community\n"
+            content = "\(mirror.baseURL)v3.25/main\n\(mirror.baseURL)v3.25/community\n"
         case .pip:
             let host = URL(string: mirror.baseURL)?.host ?? ""
             content = """

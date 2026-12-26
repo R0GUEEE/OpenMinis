@@ -27,7 +27,7 @@ OUTPUT_DIR="$SCRIPT_DIR/resources"
 CACHE_DIR="$SCRIPT_DIR/.cache"
 
 # Alpine configuration - aarch64 for ARM64 emulation
-ALPINE_VERSION="${1:-3.21}"
+ALPINE_VERSION="${1:-3.25}"
 ALPINE_MINOR="0"
 ALPINE_ARCH="aarch64"  # ARM64 for iSH-ARM64 emulation
 ALPINE_MIRROR="https://dl-cdn.alpinelinux.org/alpine"
@@ -373,11 +373,11 @@ case "${1:-}" in
         echo "Usage: $0 [version|clean]"
         echo ""
         echo "Arguments:"
-        echo "  version    Alpine version (default: 3.21)"
+        echo "  version    Alpine version (default: 3.25)"
         echo "  clean      Remove all generated files"
         echo ""
         echo "Examples:"
-        echo "  $0           # Use default version 3.21"
+        echo "  $0           # Use default version 3.25"
         echo "  $0 3.18      # Use Alpine 3.18"
         echo "  $0 clean     # Clean all files"
         exit 0

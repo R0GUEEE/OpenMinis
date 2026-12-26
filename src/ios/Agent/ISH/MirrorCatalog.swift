@@ -78,7 +78,7 @@ extension MirrorEntry {
 
     // MARK: Alpine APK
     private static let alpineMirrors: [MirrorEntry] = {
-        let base = "v3.21/main/aarch64/APKINDEX.tar.gz"
+        let base = "v3.25/main/aarch64/APKINDEX.tar.gz"
         func m(_ id: String, _ name: String, _ url: String, _ region: String, official: Bool = false) -> MirrorEntry {
             MirrorEntry(id: "alpine.\(id)", name: name, baseURL: url, testURL: url + base, category: .alpine, region: region, isOfficial: official)
         }
