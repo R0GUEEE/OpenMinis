@@ -75,12 +75,6 @@ workflows:
     artifacts:
       - build/export/*.ipa
       - build/Minis.xcarchive/**/*
-    publishing:
-      email:
-        recipients: []
-        notify:
-          success: false
-          failure: true
 
   ios-adhoc:
     name: iOS ad-hoc signed IPA
