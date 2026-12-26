@@ -33,6 +33,89 @@ struct ISHTerminalView: View {
     /// and stop fighting with text fields inside the sheet.
     private var isSheetPresented: Bool { showFileBrowser || showRootfsManagement }
 
+    /// Scrollback search state. The bar is shown from the toolbar menu; the
+    /// matches are recomputed from the active buffer each time the query changes.
+    @State private var searchVisible = false
+    @State private var searchQuery = ""
+    @State private var searchMatches: [TerminalSearchMatch] = []
+    @State private var searchIndex: Int?
+    @FocusState private var searchFocused: Bool
+
+    private func toggleSearch() {
+        searchVisible.toggle()
+        if searchVisible {
+            searchFocused = true
+        } else {
+            searchQuery = ""
+            searchMatches = []
+            searchIndex = nil
+            searchFocused = false
+            viewModel.emulator.scrollOffset = 0
+        }
+    }
+
+    /// Recompute matches over the active buffer's plain text. Lines are
+    /// the same ones "Copy All" would copy, so what you can search is
+    /// what you can copy.
+    private func runSearch() {
+        let lines = viewModel.emulator.copyableText().components(separatedBy: "\n")
+        searchMatches = TerminalSearch.find(searchQuery, in: lines)
+        searchIndex = searchMatches.isEmpty ? nil : 0
+        scrollToCurrentMatch()
+    }
+
+    private func stepSearch(forward: Bool) {
+        let count = searchMatches.count
+        searchIndex = forward
+            ? TerminalSearch.next(from: searchIndex, count: count)
+            : TerminalSearch.previous(from: searchIndex, count: count)
+        scrollToCurrentMatch()
+    }
+
+    /// Put the match's line in view by setting the emulator's scroll offset.
+    /// The offset counts lines back from the live bottom, so a match at
+    /// line `i` of `total` lines sits `total - 1 - i` lines back.
+    private func scrollToCurrentMatch() {
+        guard let index = searchIndex, index < searchMatches.count else { return }
+        let total = viewModel.emulator.copyableText().components(separatedBy: "\n").count
+        let line = searchMatches[index].line
+        viewModel.emulator.scrollOffset = max(0, total - 1 - line)
+    }
+
+    /// Search bar shown above the terminal when Find is active.
+    @ViewBuilder
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField(AppLocalized("Find in output"), text: $searchQuery)
+                .focused($searchFocused)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .onSubmit { stepSearch(forward: true) }
+                .onChange(of: searchQuery) { _, _ in runSearch() }
+            Text(searchMatches.isEmpty
+                 ? (searchQuery.isEmpty ? "" : AppLocalized("No matches"))
+                 : "\((searchIndex ?? 0) + 1)/\(searchMatches.count)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            Button { stepSearch(forward: false) } label: {
+                Image(systemName: "chevron.up")
+            }
+            .disabled(searchMatches.isEmpty)
+            Button { stepSearch(forward: true) } label: {
+                Image(systemName: "chevron.down")
+            }
+            .disabled(searchMatches.isEmpty)
+            Button { toggleSearch() } label: {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color(white: 0.12))
+    }
+
     /// [T-terminal-copy-all] (Issue #451) Put the terminal's whole output
     /// (scrollback + screen, as plain text) on the pasteboard, then confirm with
     /// the "Copied" capsule and a success haptic. Built synchronously on the
@@ -93,6 +176,11 @@ struct ISHTerminalView: View {
         // Terminal fills the full screen — keyboard floats on top.
         // This prevents bounds changes from triggering terminal resize (SIGWINCH).
         .ignoresSafeArea(.keyboard)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if searchVisible {
+                searchBar
+            }
+        }
         // Accessory bar is pinned above the keyboard via safeAreaInset.
         // It moves with the keyboard but does NOT affect the terminal's frame.
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -155,6 +243,11 @@ struct ISHTerminalView: View {
                         showRootfsManagement = true
                     } label: {
                         Label(AppLocalized("Rootfs"), systemImage: "gear")
+                    }
+                    Button {
+                        toggleSearch()
+                    } label: {
+                        Label(AppLocalized("Find"), systemImage: "magnifyingglass")
                     }
                     Divider()
                     Button(role: .destructive) {
