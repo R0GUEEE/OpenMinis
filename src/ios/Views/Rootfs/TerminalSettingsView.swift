@@ -47,6 +47,9 @@ struct TerminalSettingsView: View {
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
+                .onChange(of: themeRaw) { _, _ in
+                    TerminalPalette.reloadTheme()
+                }
             } header: {
                 Text(AppLocalized("Colours"))
             }

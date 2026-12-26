@@ -7,7 +7,8 @@
 //  the terminal's previous fixed look (Menlo 12, black on white-ish text).
 //
 
-import SwiftUI
+import Foundation
+import CoreGraphics
 
 enum TerminalTheme: String, CaseIterable, Identifiable {
     case classic   // black background, light text (current look)
@@ -24,11 +25,13 @@ enum TerminalTheme: String, CaseIterable, Identifiable {
         }
     }
 
-    var background: Color {
+    /// Background as RGB components (0...1), so UIKit and AppKit colour
+    /// types can be built without depending on SwiftUI's Color.
+    var backgroundRGB: (red: CGFloat, green: CGFloat, blue: CGFloat) {
         switch self {
-        case .classic: return .black
-        case .solarized: return Color(red: 0.0, green: 0.169, blue: 0.212)
-        case .light: return .white
+        case .classic: return (0, 0, 0)
+        case .solarized: return (0.0, 0.169, 0.212)
+        case .light: return (1, 1, 1)
         }
     }
 }

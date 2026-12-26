@@ -295,10 +295,10 @@ final class TerminalScrollContainerView: UIView {
 
         super.init(frame: .zero)
 
-        backgroundColor = UIColor(TerminalPreferences.theme().background)
+        backgroundColor = TerminalPalette.defaultBackground
 
         // Configure scroll view
-        scrollView.backgroundColor = UIColor(TerminalPreferences.theme().background)
+        scrollView.backgroundColor = TerminalPalette.defaultBackground
         scrollView.delegate = coordinator
         scrollView.alwaysBounceVertical = true
         scrollView.showsVerticalScrollIndicator = true
@@ -313,7 +313,7 @@ final class TerminalScrollContainerView: UIView {
         textView.isEditable = false
         textView.isSelectable = true
         textView.isScrollEnabled = false  // Outer scrollView handles scrolling
-        textView.backgroundColor = UIColor(TerminalPreferences.theme().background)
+        textView.backgroundColor = TerminalPalette.defaultBackground
         // Use a visible selection highlight on dark background
         textView.tintColor = UIColor(red: 0.4, green: 0.6, blue: 1.0, alpha: 1.0)
         textView.textContainerInset = .zero

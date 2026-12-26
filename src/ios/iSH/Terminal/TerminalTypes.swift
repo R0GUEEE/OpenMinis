@@ -71,11 +71,36 @@ struct TerminalPalette {
         return palette
     }()
 
-    /// Default foreground color (light gray)
-    static let defaultForeground = TerminalPlatformColor(red: 204/255, green: 204/255, blue: 204/255, alpha: 1)
+    /// Default foreground colour for the active theme. Text that has no explicit
+    /// colour uses this. Light theme uses dark text so it stays readable.
+    static var defaultForeground: TerminalPlatformColor { activeDefaults.foreground }
 
-    /// Default background color (black)
-    static let defaultBackground = TerminalPlatformColor.black
+    /// Default background colour for the active theme. Cells painted with this
+    /// colour are not drawn separately, so it must match the canvas background.
+    static var defaultBackground: TerminalPlatformColor { activeDefaults.background }
+
+    /// Colours for the theme in effect. Read once per terminal open, not per cell:
+    /// the canvas compares every cell against `defaultBackground`, so reading
+    /// UserDefaults there would cost a repaint. Call `reloadTheme()` when the
+    /// theme changes.
+    private(set) static var activeDefaults: (foreground: TerminalPlatformColor, background: TerminalPlatformColor) = {
+        themeColors(TerminalPreferences.theme())
+    }()
+
+    static func reloadTheme() {
+        activeDefaults = themeColors(TerminalPreferences.theme())
+    }
+
+    private static func themeColors(_ theme: TerminalTheme) -> (foreground: TerminalPlatformColor, background: TerminalPlatformColor) {
+        let fg: TerminalPlatformColor
+        switch theme {
+        case .light: fg = TerminalPlatformColor(red: 33/255, green: 33/255, blue: 33/255, alpha: 1)
+        case .solarized: fg = TerminalPlatformColor(red: 131/255, green: 148/255, blue: 150/255, alpha: 1)
+        case .classic: fg = TerminalPlatformColor(red: 204/255, green: 204/255, blue: 204/255, alpha: 1)
+        }
+        let bg = theme.backgroundRGB
+        return (fg, TerminalPlatformColor(red: bg.red, green: bg.green, blue: bg.blue, alpha: 1))
+    }
 
     /// Resolve a TerminalColor to a platform colour
     static func resolve(_ color: TerminalColor, isForeground: Bool, bold: Bool = false) -> TerminalPlatformColor {
