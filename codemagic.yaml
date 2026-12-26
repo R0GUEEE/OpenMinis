@@ -1,0 +1,175 @@
+# Codemagic CI for the iOS app (Minis scheme).
+#
+# Mirrors .github/workflows/build-ios-ipa.yml: same native-deps order, same
+# Release archive. Two workflows:
+#
+#   ios-unsigned  Works as soon as the repo is connected in Codemagic. Produces
+#                 an unsigned IPA (not installable on stock devices).
+#   ios-adhoc     Produces a signed ad-hoc IPA. Requires the distribution
+#                 certificate and provisioning profile to be uploaded in the
+#                 Codemagic UI (Code signing identities / Provisioning profiles)
+#                 for bundle ID com.openminis.app.
+
+workflows:
+  ios-unsigned:
+    name: iOS unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    triggering:
+      events:
+        - push
+        - pull_request
+      branch_patterns:
+        - pattern: "*"
+          include: true
+          source: true
+      cancel_previous_builds: true
+    environment:
+      xcode: latest
+      vars:
+        SCHEME: Minis
+        CONFIGURATION: Release
+        PROJECT: src/ios/Minis.xcodeproj
+        ARCHIVE_PATH: $CM_BUILD_DIR/build/Minis.xcarchive
+        EXPORT_PATH: $CM_BUILD_DIR/build/export
+      groups: []
+    scripts:
+      - name: Show toolchain versions
+        script: |
+          xcodebuild -version
+          swift --version
+      - name: Install native build dependencies
+        script: |
+          brew install ninja llvm lld libarchive pkg-config meson go
+          pip3 install meson
+      - name: Check embedded guest importer
+        script: |
+          python3 scripts/embed_linuxkit_importer.py --check
+      - name: Prepare provider customization config
+        script: |
+          cp src/ios/Configs/ProviderCustomization.xcconfig.example \
+             src/ios/Configs/ProviderCustomization.xcconfig
+      - name: Build native dependencies
+        script: |
+          ./deps/build_lame.sh
+          ./deps/build_ffmpeg.sh
+          ./deps/build_ish.sh
+          ./deps/prepare_alpine_rootfs.sh
+          GOTOOLCHAIN=go1.25.5 ./deps/build_rclone_ios.sh
+      - name: Resolve Swift packages
+        script: |
+          xcodebuild -resolvePackageDependencies -project "$PROJECT" -scheme "$SCHEME"
+      - name: Archive unsigned app
+        script: |
+          xcodebuild \
+            -project "$PROJECT" \
+            -scheme "$SCHEME" \
+            -configuration "$CONFIGURATION" \
+            -sdk iphoneos \
+            -archivePath "$ARCHIVE_PATH" \
+            clean archive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+      - name: Package unsigned IPA
+        script: |
+          mkdir -p "$EXPORT_PATH/Payload"
+          cp -R "$ARCHIVE_PATH/Products/Applications/"*.app "$EXPORT_PATH/Payload/"
+          cd "$EXPORT_PATH"
+          zip -qry "OpenMinis-unsigned.ipa" Payload
+          ls -lh "OpenMinis-unsigned.ipa"
+    artifacts:
+      - build/export/*.ipa
+      - build/Minis.xcarchive/**/*
+    publishing:
+      email:
+        recipients: []
+        notify:
+          success: false
+          failure: true
+
+  ios-adhoc:
+    name: iOS ad-hoc signed IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: "main"
+          include: true
+          source: true
+        - pattern: "master"
+          include: true
+          source: true
+      cancel_previous_builds: true
+    environment:
+      xcode: latest
+      vars:
+        SCHEME: Minis
+        CONFIGURATION: Release
+        PROJECT: src/ios/Minis.xcodeproj
+        ARCHIVE_PATH: $CM_BUILD_DIR/build/Minis.xcarchive
+        EXPORT_PATH: $CM_BUILD_DIR/build/export
+      ios_signing:
+        distribution_type: ad_hoc
+        bundle_identifier: com.openminis.app
+    scripts:
+      - name: Install native build dependencies
+        script: |
+          brew install ninja llvm lld libarchive pkg-config meson go
+          pip3 install meson
+      - name: Check embedded guest importer
+        script: |
+          python3 scripts/embed_linuxkit_importer.py --check
+      - name: Prepare provider customization config
+        script: |
+          cp src/ios/Configs/ProviderCustomization.xcconfig.example \
+             src/ios/Configs/ProviderCustomization.xcconfig
+      - name: Build native dependencies
+        script: |
+          ./deps/build_lame.sh
+          ./deps/build_ffmpeg.sh
+          ./deps/build_ish.sh
+          ./deps/prepare_alpine_rootfs.sh
+          GOTOOLCHAIN=go1.25.5 ./deps/build_rclone_ios.sh
+      - name: Resolve Swift packages
+        script: |
+          xcodebuild -resolvePackageDependencies -project "$PROJECT" -scheme "$SCHEME"
+      - name: Apply provisioning profiles
+        script: |
+          xcode-project use-profiles
+      - name: Archive signed app
+        script: |
+          xcodebuild \
+            -project "$PROJECT" \
+            -scheme "$SCHEME" \
+            -configuration "$CONFIGURATION" \
+            -sdk iphoneos \
+            -archivePath "$ARCHIVE_PATH" \
+            clean archive CODE_SIGN_STYLE=Manual
+      - name: Export ad-hoc IPA
+        script: |
+          mkdir -p "$EXPORT_PATH"
+          cat > "$CM_BUILD_DIR/build/ExportOptions.plist" << 'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>ad-hoc</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>stripSwiftSymbols</key>
+            <true/>
+            <key>compileBitcode</key>
+            <false/>
+            <key>destination</key>
+            <string>export</string>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive \
+            -archivePath "$ARCHIVE_PATH" \
+            -exportPath "$EXPORT_PATH" \
+            -exportOptionsPlist "$CM_BUILD_DIR/build/ExportOptions.plist"
+    artifacts:
+      - build/export/*.ipa
+      - build/Minis.xcarchive/**/*
