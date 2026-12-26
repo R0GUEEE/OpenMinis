@@ -9,7 +9,7 @@
 //       recorded build-id first, then the family.
 //   [3b] a Fix (apk add) only runs after the confirmation dialog.
 //   [3c] plan B: a core package with no matching image can be restored to
-//        the bundled build, behind a warning, with the bundled r8 packages.
+//        the bundled build, behind a warning, with the bundled 3.25 packages.
 //   [3e] the screen explains full / partial (family) / no image.
 //   [4] wiring: default off, applied before the first guest process, AOT-only
 //       libish, the archive force-loaded in both configurations.
@@ -194,35 +194,33 @@ print("\n▶️  3. in-app catalog matches deps/aot/README.md (one image per mod
 // (README, image header, runtime report); `row` is the catalog row's module
 // when it is a soname link to that file; `family` is the image's pattern.
 let images: [(file: String, module: String, bid: String, pkg: String, row: String?, family: String)] = [
-    ("aot_musl_1.2.5-r8.S", "/lib/ld-musl-aarch64.so.1", "384940f9110e809da953d6fbabcb31d297c217b5", "musl-1.2.5-r8", nil, "ld-musl-aarch64.so.1*"),
-    ("aot_busybox_1.37.0-r8.S", "/bin/busybox", "2f8b429ec88eacccb94c8bb23ec060ab4a028ee8", "busybox-1.37.0-r8", nil, "busybox"),
-    ("aot_zlib_1.3.1-r2.S", "/usr/lib/libz.so.1.3.1", "0b23d104a896ab2e7e3a8144b70175fb3ce8cbd9", "zlib-1.3.1-r2", "/usr/lib/libz.so.1", "libz.so.1*"),
-    ("aot_libcrypto_3.3.2-r4.S", "/usr/lib/libcrypto.so.3", "1dcac613c1f6b724c56844356ad82a8c97ff401a", "libcrypto3-3.3.2-r4", nil, "libcrypto.so.3*"),
-    ("aot_libssl_3.3.2-r4.S", "/usr/lib/libssl.so.3", "d0b98a4924a7a7dcc3f3f31dc5645db6ffd4fd9c", "libssl3-3.3.2-r4", nil, "libssl.so.3*"),
-    ("aot_python3_3.12.15-r0.S", "/usr/lib/libpython3.12.so.1.0", "d644d658076939b92edde6d007ef8bf491fec5a3", "python3-3.12.15-r0", nil, "libpython3.12.so.1*"),
-    ("aot_nodejs_22.23.2-r0.S", "/usr/bin/node", "c324f04a6d01b07f6858cc8ef1da4d6d3656daa3", "nodejs-22.23.2-r0", nil, "node"),
-    ("aot_sqlite_3.48.0-r4.S", "/usr/lib/libsqlite3.so.0.8.6", "0cd2f33152f67d2b77c8468184bbe0cef1d7e7f2", "sqlite-libs-3.48.0-r4", "/usr/lib/libsqlite3.so.0", "libsqlite3.so.0*"),
-    ("aot_pillow_11.0.0-r0.S", "/usr/lib/python3.12/site-packages/PIL/_imaging.cpython-312-aarch64-linux-musl.so", "4c527f1dd53c539fadb6e761f32fe1c97453f94e", "py3-pillow-11.0.0-r0", nil, "_imaging.cpython-312-aarch64-linux-musl.so"),
-    ("aot_libwebp_1.4.0-r0.S", "/usr/lib/libwebp.so.7.1.9", "8ef75205b20db80a13c5a7cc73c4010bf5ee4d6f", "libwebp-1.4.0-r0", "/usr/lib/libwebp.so.7", "libwebp.so.7*"),
-    ("aot_libjpeg_3.0.4-r0.S", "/usr/lib/libjpeg.so.8.3.2", "18c1b17b04d907c6774bf76263b9fa42e9408db8", "libjpeg-turbo-3.0.4-r0", "/usr/lib/libjpeg.so.8", "libjpeg.so.8*"),
-    ("aot_numpy_2.1.3-r0.S", "/usr/lib/python3.12/site-packages/numpy/_core/_multiarray_umath.cpython-312-aarch64-linux-musl.so", "04b4971c8e52a43f5c0608f64d7b13207b8c1c3e", "py3-numpy-2.1.3-r0", nil, "_multiarray_umath.cpython-312-aarch64-linux-musl.so"),
-    ("aot_pcre2_10.43-r0.S", "/usr/lib/libpcre2-8.so.0.12.0", "2a7cfd13f571d133069bf15c8e869ba13d2a4c5f", "pcre2-10.43-r0", "/usr/lib/libpcre2-8.so.0", "libpcre2-8.so.0*"),
-    // [T-aojit-batch2]
-    ("aot_ssh_9.9_p2-r0.S", "/usr/bin/ssh", "df1649582b7a74dc596ffcb440391796995dd202", "openssh-client-default-9.9_p2-r0", nil, "ssh"),
-    ("aot_scp_9.9_p2-r0.S", "/usr/bin/scp", "cbc5234e3d96db92e8acd726e6743ec76b66e03d", "openssh-client-common-9.9_p2-r0", nil, "scp"),
-    ("aot_py_json_3.12.15-r0.S", "/usr/lib/python3.12/lib-dynload/_json.cpython-312-aarch64-linux-musl.so", "a1d82af66c4470aa6cac49ca772927a2995ed297", "python3-3.12.15-r0", nil, "_json.cpython-312-aarch64-linux-musl.so"),
-    ("aot_py_hashlib_3.12.15-r0.S", "/usr/lib/python3.12/lib-dynload/_hashlib.cpython-312-aarch64-linux-musl.so", "97a005a1b066e6bd4158eb271132e1b38c1be8cb", "python3-3.12.15-r0", nil, "_hashlib.cpython-312-aarch64-linux-musl.so"),
-    ("aot_py_blake2_3.12.15-r0.S", "/usr/lib/python3.12/lib-dynload/_blake2.cpython-312-aarch64-linux-musl.so", "f4f542cf566ffe62953373b6e54602f614df6951", "python3-3.12.15-r0", nil, "_blake2.cpython-312-aarch64-linux-musl.so"),
-    ("aot_py_struct_3.12.15-r0.S", "/usr/lib/python3.12/lib-dynload/_struct.cpython-312-aarch64-linux-musl.so", "6cfef1a2458b6dcc2f396ec8f2b9d9ebb771bba1", "python3-3.12.15-r0", nil, "_struct.cpython-312-aarch64-linux-musl.so"),
-    ("aot_py_datetime_3.12.15-r0.S", "/usr/lib/python3.12/lib-dynload/_datetime.cpython-312-aarch64-linux-musl.so", "e361da74dd7d72b332863d47c2dfe3f52026d916", "python3-3.12.15-r0", nil, "_datetime.cpython-312-aarch64-linux-musl.so"),
-    ("aot_py_binascii_3.12.15-r0.S", "/usr/lib/python3.12/lib-dynload/binascii.cpython-312-aarch64-linux-musl.so", "dd90d3e7366c8149d54e58c13669f05e76e48e60", "python3-3.12.15-r0", nil, "binascii.cpython-312-aarch64-linux-musl.so"),
-    ("aot_py_math_3.12.15-r0.S", "/usr/lib/python3.12/lib-dynload/math.cpython-312-aarch64-linux-musl.so", "67f6d6a06bb8f7453d482c52f6ef4bc6fb720937", "python3-3.12.15-r0", nil, "math.cpython-312-aarch64-linux-musl.so"),
-    ("aot_py_zlib_3.12.15-r0.S", "/usr/lib/python3.12/lib-dynload/zlib.cpython-312-aarch64-linux-musl.so", "fad09a48ab85c708fbd9bc458f4b1ac1ed129055", "python3-3.12.15-r0", nil, "zlib.cpython-312-aarch64-linux-musl.so"),
-    ("aot_py_socket_3.12.15-r0.S", "/usr/lib/python3.12/lib-dynload/_socket.cpython-312-aarch64-linux-musl.so", "d3f34d4d8f288f9f9324bf303dc3b25c8969b533", "python3-3.12.15-r0", nil, "_socket.cpython-312-aarch64-linux-musl.so"),
-    ("aot_py_select_3.12.15-r0.S", "/usr/lib/python3.12/lib-dynload/select.cpython-312-aarch64-linux-musl.so", "109bd4dae0f995d654c1e0b4346eba111c6aa8c1", "python3-3.12.15-r0", nil, "select.cpython-312-aarch64-linux-musl.so"),
+    ("aot_musl_1.2.6-r7.S", "/lib/ld-musl-aarch64.so.1", "fadc16421bbc67944a2345245acab0a52cbd9c82", "musl-1.2.6-r7", nil, "ld-musl-aarch64.so.1*"),
+    ("aot_busybox_1.38.0-r13.S", "/bin/busybox", "3d8585592f11d3673a845f8e322dbce28f2e5106", "busybox-1.38.0-r13", nil, "busybox"),
+    ("aot_python3_3.14.11-r0.S", "/usr/lib/libpython3.14.so.1.0", "66aa832ccb7e34cc3352edc41dc3efc0fe1fe835", "python3-3.14.11-r0", nil, "libpython3.14.so.1*"),
+    ("aot_nodejs_26.15.1-r0.S", "/usr/bin/node", "e23cc38f45fd7ba42e70f3c3cc5a920f8fb5e0b2", "nodejs-26.15.1-r0", nil, "node"),
+    ("aot_pillow_13.0.0-r0.S", "/usr/lib/python3.14/site-packages/PIL/_imaging.cpython-314-aarch64-linux-musl.so", "e08279ec8f03645a407c413afbbe1a45a9faac4a", "py3-pillow-13.0.0-r0", nil, "_imaging.cpython-314-aarch64-linux-musl.so"),
+    ("aot_libwebp_1.6.0-r0.S", "/usr/lib/libwebp.so.7.2.0", "5bf1eac27c880567d45e9f14dcaa24fe25bc36df", "libwebp-1.6.0-r0", "/usr/lib/libwebp.so.7", "libwebp.so.7*"),
+    ("aot_libjpeg_3.1.3-r0.S", "/usr/lib/libjpeg.so.8.3.2", "f709037a5fed6ce4b169051af312732ab71c5856", "libjpeg-turbo-3.1.3-r0", "/usr/lib/libjpeg.so.8", "libjpeg.so.8*"),
+    ("aot_numpy_2.5.5-r0.S", "/usr/lib/python3.14/site-packages/numpy/_core/_multiarray_umath.cpython-314-aarch64-linux-musl.so", "f2569ebdd668b1a4f4979cd1966dbb80be52f87b", "py3-numpy-2.5.5-r0", nil, "_multiarray_umath.cpython-314-aarch64-linux-musl.so"),
+    ("aot_zlib_1.4-r0.S", "/usr/lib/libz.so.1.4", "cfb931b69d97a24021c95378d39275bf2485683f", "zlib-1.4-r0", "/usr/lib/libz.so.1", "libz.so.1*"),
+    ("aot_sqlite_3.54.1-r1.S", "/usr/lib/libsqlite3.so.3.54.1", "7c2f6350cec833193a262111ad42d0008e8951a5", "sqlite-libs-3.54.1-r1", "/usr/lib/libsqlite3.so.0", "libsqlite3.so.0*"),
+    ("aot_libcrypto_3.5.10-r0.S", "/usr/lib/libcrypto.so.3", "89d2ff3eeba7f8ad145991d06607cb5074e92857", "libcrypto3-3.5.10-r0", nil, "libcrypto.so.3*"),
+    ("aot_libssl_3.5.10-r0.S", "/usr/lib/libssl.so.3", "eb7d9396fee9d24dbece430b7acce341cc592c0f", "libssl3-3.5.10-r0", nil, "libssl.so.3*"),
+    ("aot_pcre2_10.49-r0.S", "/usr/lib/libpcre2-8.so.0.16.1", "dc2b0abaae08acaad33b169ed1bc75c0c7b02575", "pcre2-10.49-r0", "/usr/lib/libpcre2-8.so.0", "libpcre2-8.so.0*"),
+    ("aot_ssh_10.6_p2-r0.S", "/usr/bin/ssh", "97a226c72ed7ee4d011665e7155dcc862ba61928", "openssh-client-default-10.6_p2-r0", nil, "ssh"),
+    ("aot_scp_10.6_p2-r0.S", "/usr/bin/scp", "1dc1a446ef72a0d1b5414cc1cb579a460c6586dd", "openssh-client-common-10.6_p2-r0", nil, "scp"),
+    ("aot_py_json_3.14.11-r0.S", "/usr/lib/python3.14/lib-dynload/_json.cpython-314-aarch64-linux-musl.so", "a1d82af66c4470aa6cac49ca772927a2995ed297", "python3-3.14.11-r0", nil, "_json.cpython-314-aarch64-linux-musl.so"),
+    ("aot_py_hashlib_3.14.11-r0.S", "/usr/lib/python3.14/lib-dynload/_hashlib.cpython-314-aarch64-linux-musl.so", "f887898d73342a304f45734a924ec8d6d4b9f647", "python3-3.14.11-r0", nil, "_hashlib.cpython-314-aarch64-linux-musl.so"),
+    ("aot_py_blake2_3.14.11-r0.S", "/usr/lib/python3.14/lib-dynload/_blake2.cpython-314-aarch64-linux-musl.so", "fe37047a263c2d111c4e6ce7d1e04ab2bdd028b1", "python3-3.14.11-r0", nil, "_blake2.cpython-314-aarch64-linux-musl.so"),
+    ("aot_py_struct_3.14.11-r0.S", "/usr/lib/python3.14/lib-dynload/_struct.cpython-314-aarch64-linux-musl.so", "f4c2f02746c90b575eab21d77586ac925580ce6b", "python3-3.14.11-r0", nil, "_struct.cpython-314-aarch64-linux-musl.so"),
+    ("aot_py_binascii_3.14.11-r0.S", "/usr/lib/python3.14/lib-dynload/binascii.cpython-314-aarch64-linux-musl.so", "97b7481bdd4ede827e44ae1502b5fb36c93436b8", "python3-3.14.11-r0", nil, "binascii.cpython-314-aarch64-linux-musl.so"),
+    ("aot_py_math_3.14.11-r0.S", "/usr/lib/python3.14/lib-dynload/math.cpython-314-aarch64-linux-musl.so", "caa06f64307861ede3986856c6b85ad41a7bdc04", "python3-3.14.11-r0", nil, "math.cpython-314-aarch64-linux-musl.so"),
+    ("aot_py_zlib_3.14.11-r0.S", "/usr/lib/python3.14/lib-dynload/zlib.cpython-314-aarch64-linux-musl.so", "738e1b81e7ad6e63a38c0e2e36b33e6dbe507903", "python3-3.14.11-r0", nil, "zlib.cpython-314-aarch64-linux-musl.so"),
+    ("aot_py_socket_3.14.11-r0.S", "/usr/lib/python3.14/lib-dynload/_socket.cpython-314-aarch64-linux-musl.so", "e6f3f1d2de43246ca4946880bc38c18d11a0f4f4", "python3-3.14.11-r0", nil, "_socket.cpython-314-aarch64-linux-musl.so"),
+    ("aot_py_select_3.14.11-r0.S", "/usr/lib/python3.14/lib-dynload/select.cpython-314-aarch64-linux-musl.so", "c78cda093afff618bc65939e570508015e8cd91d", "python3-3.14.11-r0", nil, "select.cpython-314-aarch64-linux-musl.so"),
 ]
 for i in images {
-    // "musl-1.2.5-r8" in the README, "musl 1.2.5-r8" in the app.
+    // "musl-1.2.6-r7" in the README, "musl 1.2.6-r7" in the app.
     let shown = i.pkg.replacingOccurrences(of: "-", with: " ", range: i.pkg.range(of: #"-(?=\d)"#, options: .regularExpression))
     let tail = i.row == nil ? ")" : ", path: \"\(i.module)\")"
     let buildLine = "build: AOJITBuild(file: \"\(i.file)\", buildId: \"\(i.bid)\", package: \"\(shown)\"" + tail
@@ -233,15 +231,15 @@ for i in images {
     check("\(i.file): README row agrees", readme.contains("`\(i.file)` | `\(i.module)` | `\(i.pkg)`") && readme.contains(i.bid))
     check("\(i.file): its own file name is in its family", fnmatch(i.family, (i.module as NSString).lastPathComponent, 0) == 0)
 }
-check("one image per module: 25 rows, 25 builds, no `builds:` arrays",
-      view.components(separatedBy: "        AOJITImage(\n").count - 1 == 25
-      && view.components(separatedBy: "build: AOJITBuild(").count - 1 == 25 && !view.contains("builds: ["))
+check("one image per module: 24 rows, 24 builds, no `builds:` arrays",
+      view.components(separatedBy: "        AOJITImage(\n").count - 1 == 24
+      && view.components(separatedBy: "build: AOJITBuild(").count - 1 == 24 && !view.contains("builds: ["))
 check("ripgrep and _ssl are not carried (dropped after the iPhone 11 measurement)",
       !view.contains("aot_ripgrep") && !view.contains("aot_py_ssl") && !readme.contains("| `aot_ripgrep") && !readme.contains("| `aot_py_ssl"))
 check("Fix pins the recorded package where apk can install it",
-      ["python3=3.12.15-r0", "nodejs=22.23.2-r0", "py3-pillow=11.0.0-r0", "libwebp=1.4.0-r0", "libjpeg-turbo=3.0.4-r0",
-       "py3-numpy=2.1.3-r0", "sqlite-libs=3.48.0-r4", "pcre2=10.43-r0",
-       "openssh-client-default=9.9_p2-r0", "openssh-client-common=9.9_p2-r0"].allSatisfy { view.contains("apkSpec: \"\($0)\"") })
+      ["python3=3.14.11-r0", "nodejs=26.15.1-r0", "py3-pillow=13.0.0-r0", "libwebp=1.6.0-r0", "libjpeg-turbo=3.1.3-r0",
+       "py3-numpy=2.5.5-r0", "sqlite-libs=3.54.1-r1", "pcre2=10.49-r0",
+       "openssh-client-default=10.6_p2-r0", "openssh-client-common=10.6_p2-r0"].allSatisfy { view.contains("apkSpec: \"\($0)\"") })
 check("core packages bundled with the rootfs offer no apk Fix (musl, busybox, zlib, libcrypto, libssl)",
       view.components(separatedBy: "apkSpec: nil").count - 1 == 5)
 check("PCRE2 says who does NOT benefit (ripgrep default, jq) and never claims jq uses it",
@@ -251,16 +249,16 @@ check("AES-GCM's and OpenBLAS's limits are stated",
       view.contains("Bulk AES-GCM encryption gains little.") && view.contains("Linear algebra runs in OpenBLAS, which has no image."))
 check("README: one image per module, family matching, the ish commit and abi",
       readme.contains("**One image per module, family matching for other versions.**")
-      && readme.contains("ish: `deps/ish` at `93ddbeda` (ish-arm64 feat/aot-family-match, which includes\nthe local poll commits up to `0fd17a13`; JIT_CODE_VERSION 10), abi `bd14aa62`.")
+      && readme.contains("ish: `deps/ish` at `8a61cd5` (JIT_CODE_VERSION 10), abi `bd14aa62`.")
       && readme.contains("Not carried any more (family matching serves them)"))
 check("README: maintenance now = full speed back, not silent breakage",
       readme.contains("Package upgrades no longer switch an image off"))
 // The bundled rootfs really ships the core builds chosen.
-let bundledZ = repo.appendingPathComponent("deps/resources/alpine-rootfs/data/usr/lib/libz.so.1.3.1")
+let bundledZ = repo.appendingPathComponent("deps/resources/alpine-rootfs/data/usr/lib/libz.so.1.4")
 if let d = try? Data(contentsOf: bundledZ) {
-    check("bundled rootfs zlib has the zlib image's build-id", buildId(inELF: d.prefix(64 * 1024)) == "0b23d104a896ab2e7e3a8144b70175fb3ce8cbd9")
+    check("bundled rootfs zlib has the zlib image's build-id", buildId(inELF: d.prefix(64 * 1024)) == "cfb931b69d97a24021c95378d39275bf2485683f")
 } else {
-    print("  ⚠️  bundled libz.so.1.3.1 not present (deps/resources not built) — skipped")
+    print("  ⚠️  bundled libz.so.1.4 not present (deps/resources not built) — skipped")
 }
 // Images present locally (gitignored build input): the header gen.py wrote
 // must name the module, build-id, family and a symbol unique to the file.
@@ -294,13 +292,13 @@ func match(_ found: String?, file: String, bid: String, family: String) -> St {
     if fnmatch(family, file, 0) == 0 { return .family(file) }
     return .mismatch
 }
-let zb = "0b23d104a896ab2e7e3a8144b70175fb3ce8cbd9"
-check("the recorded build → full speed", match(zb, file: "libz.so.1.3.1", bid: zb, family: "libz.so.1*") == .matched)
-check("another version in the family → partial (zlib 1.3.2)", match("cde0", file: "libz.so.1.3.2", bid: zb, family: "libz.so.1*") == .family("libz.so.1.3.2"))
+let zb = "cfb931b69d97a24021c95378d39275bf2485683f"
+check("the recorded build → full speed", match(zb, file: "libz.so.1.4", bid: zb, family: "libz.so.1*") == .matched)
+check("another version in the family → partial (zlib 1.3.2)", match("cde0", file: "libz.so.1.5", bid: zb, family: "libz.so.1*") == .family("libz.so.1.5"))
 check("a soname bump leaves the family → no image", match("ffff", file: "libz.so.2.0.0", bid: zb, family: "libz.so.1*") == .mismatch)
 check("an exact-name family (programs): busybox r14 → partial, other names → no image",
-      match("2aa6", file: "busybox", bid: "2f8b", family: "busybox") == .family("busybox")
-      && match("2aa6", file: "busybox.static", bid: "2f8b", family: "busybox") == .mismatch)
+      match("2aa6", file: "busybox", bid: "3d85", family: "busybox") == .family("busybox")
+      && match("2aa6", file: "busybox.static", bid: "3d85", family: "busybox") == .mismatch)
 check("source: probe applies build-id, then family, on the resolved file name",
       view.contains("if let found, found == image.build.buildId { return .matched(image.build) }")
       && view.contains("if image.servesFamily(file) { return .family(file: file) }")
@@ -339,8 +337,8 @@ check("the warning says what the package does and to back up first",
       && sectionSrc.contains("Back up files you cannot lose before continuing."))
 // The bundled packages must be exactly the builds the r8 images were recorded from.
 let restoreDir = ios.appendingPathComponent("AOJITRestore")
-for (apk, inside, bid) in [("musl-1.2.5-r8.apk", "lib/ld-musl-aarch64.so.1", "384940f9110e809da953d6fbabcb31d297c217b5"),
-                           ("busybox-1.37.0-r8.apk", "bin/busybox", "2f8b429ec88eacccb94c8bb23ec060ab4a028ee8")] {
+for (apk, inside, bid) in [("musl-1.2.6-r7.apk", "lib/ld-musl-aarch64.so.1", "fadc16421bbc67944a2345245acab0a52cbd9c82"),
+                           ("busybox-1.38.0-r13.apk", "bin/busybox", "3d8585592f11d3673a845f8e322dbce28f2e5106")] {
     let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("aojit-\(UUID().uuidString)")
     try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
     let tar = Process()
@@ -349,10 +347,10 @@ for (apk, inside, bid) in [("musl-1.2.5-r8.apk", "lib/ld-musl-aarch64.so.1", "38
     tar.standardError = FileHandle.nullDevice
     try? tar.run(); tar.waitUntilExit()
     let d = (try? Data(contentsOf: tmp.appendingPathComponent(inside))) ?? Data()
-    check("bundled \(apk) holds the recorded r8 build (\(bid.prefix(8)))", buildId(inELF: d.prefix(64 * 1024)) == bid)
+    check("bundled \(apk) holds the recorded 3.25 build (\(bid.prefix(8)))", buildId(inELF: d.prefix(64 * 1024)) == bid)
     try? FileManager.default.removeItem(at: tmp)
 }
-for apk in ["musl-utils-1.2.5-r8.apk", "busybox-binsh-1.37.0-r8.apk", "ssl_client-1.37.0-r8.apk"] {
+for apk in ["musl-utils-1.2.6-r7.apk", "busybox-binsh-1.38.0-r13.apk", "ssl_client-1.38.0-r13.apk"] {
     check("bundled \(apk) present", FileManager.default.fileExists(atPath: restoreDir.appendingPathComponent(apk).path))
 }
 check("bundled in the app (Resources) and kept in git",
@@ -402,12 +400,12 @@ check("an absolute link is taken as is", Probe.linkTarget(Data("/opt/lib/libz.so
 check("an ELF is not a link", Probe.linkTarget(makeELF(id: id), from: "/usr/lib/libz.so.1") == nil)
 check("text with a newline (a script) is not a link", Probe.linkTarget(Data("#!/bin/sh\necho\n".utf8), from: "/bin/x") == nil)
 check("a large file is not a link", Probe.linkTarget(Data(repeating: 0x61, count: 2048), from: "/x") == nil)
-// The real bundled rootfs: libz.so.1 is a fakefs link to the 1.3.1-r2 file.
+// The real bundled rootfs: libz.so.1 is a fakefs link to the 1.4-r0 file.
 let zlink = rootfs.appendingPathComponent("usr/lib/libz.so.1")
 if let d = try? Data(contentsOf: zlink), let target = Probe.linkTarget(d, from: "/usr/lib/libz.so.1") {
     let real = (try? Data(contentsOf: rootfs.appendingPathComponent(String(target.dropFirst()))))?.prefix(64 * 1024)
-    check("bundled libz.so.1 → \(target), build-id of the 1.3.1-r2 image",
-          target == "/usr/lib/libz.so.1.3.1" && real.flatMap { buildId(inELF: Data($0)) } == "0b23d104a896ab2e7e3a8144b70175fb3ce8cbd9")
+    check("bundled libz.so.1 → \(target), build-id of the 1.4-r0 image",
+          target == "/usr/lib/libz.so.1.4" && real.flatMap { buildId(inELF: Data($0)) } == "cfb931b69d97a24021c95378d39275bf2485683f")
 } else {
     print("  ⚠️  bundled libz.so.1 not present or not a fakefs link — skipped")
 }

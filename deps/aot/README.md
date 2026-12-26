@@ -13,13 +13,14 @@ without them the app still builds, with an empty `libish_aot.a`.
 
 ## Images
 
-ish: `deps/ish` at `93ddbeda` (ish-arm64 feat/aot-family-match, which includes
-the local poll commits up to `0fd17a13`; JIT_CODE_VERSION 10), abi `bd14aa62`. An image loads only into an ish with
+ish: `deps/ish` at `8a61cd5` (JIT_CODE_VERSION 10), abi `bd14aa62`. An image loads only into an ish with
 the same abi (`cat /proc/ish/jit`); any other ish lists it as `rejected` -
 **images and deps/ish must move together**: new-format images on an older
 ish (or the reverse) all show `rejected` and the app runs without AOT.
 
-**Re-recorded for abi `bd14aa62` (2026-10-11).** ish-arm64 `e6629fee` moved
+**Alpine 3.25 images (abi `bd14aa62`, JIT_CODE_VERSION 10).** The catalog below lists the 3.25.0 packages and their real build-ids. The `.S` images themselves must be recorded on macOS with `deps/aot/tools/record_local.sh` and the ish-arm64 recorder against a 3.25 rootfs; none are included in git. Until they are recorded, `deps/build_aot.sh` links an empty `libish_aot.a` and AOJIT runs with no images.
+
+**Previous set, abi `bd14aa62` (2026-10-11, Alpine 3.21).** ish-arm64 `e6629fee` moved
 the slow paths every PIC block end carried per edge (entering an unlinked
 successor, poke / refused / unchained exits) into three shared stubs, which
 halves the native code (libpython 32.2 -> 16.1 MB, node 97.7 -> 56.7 MB) and
@@ -114,33 +115,32 @@ carries ONE image, not one per version; the build picked is the one most users
 have: the bundled rootfs for core packages, what `apk add` installs today for
 the rest.
 
-| Image | Guest module | Recorded from (Alpine 3.21) | Family | build-id | Source |
+| Image | Guest module | Recorded from (Alpine 3.25) | Family | build-id | Source |
 |---|---|---|---|---|---|
-| `aot_musl_1.2.5-r8.S` | `/lib/ld-musl-aarch64.so.1` | `musl-1.2.5-r8` (bundled rootfs) | `ld-musl-aarch64.so.1*` | `384940f9110e809da953d6fbabcb31d297c217b5` | ish-arm64 `bd14aa62/minis/` (2026-10-11) |
-| `aot_busybox_1.37.0-r8.S` | `/bin/busybox` | `busybox-1.37.0-r8` (bundled rootfs) | `busybox` | `2f8b429ec88eacccb94c8bb23ec060ab4a028ee8` | ish-arm64 `bd14aa62/minis/` (2026-10-11) |
-| `aot_zlib_1.3.1-r2.S` | `/usr/lib/libz.so.1.3.1` | `zlib-1.3.1-r2` (bundled rootfs) | `libz.so.1*` | `0b23d104a896ab2e7e3a8144b70175fb3ce8cbd9` | ish-arm64 `bd14aa62/minis/` (2026-10-11) |
-| `aot_libcrypto_3.3.2-r4.S` | `/usr/lib/libcrypto.so.3` | `libcrypto3-3.3.2-r4` (bundled rootfs) | `libcrypto.so.3*` | `1dcac613c1f6b724c56844356ad82a8c97ff401a` | recorded here (2026-10-11), `tls_train.sh` on rootfs A + py3-requests |
-| `aot_libssl_3.3.2-r4.S` | `/usr/lib/libssl.so.3` | `libssl3-3.3.2-r4` (bundled rootfs) | `libssl.so.3*` | `d0b98a4924a7a7dcc3f3f31dc5645db6ffd4fd9c` | recorded here (2026-10-11), `tls_train.sh` on rootfs A + py3-requests |
-| `aot_python3_3.12.15-r0.S` | `/usr/lib/libpython3.12.so.1.0` | `python3-3.12.15-r0` (`apk add`) | `libpython3.12.so.1*` | `d644d658076939b92edde6d007ef8bf491fec5a3` | ish-arm64 `bd14aa62/minis/` (2026-10-11) |
-| `aot_nodejs_22.23.2-r0.S` | `/usr/bin/node` | `nodejs-22.23.2-r0` (`apk add`) | `node` | `c324f04a6d01b07f6858cc8ef1da4d6d3656daa3` | ish-arm64 `bd14aa62/minis/` (2026-10-11) |
-| `aot_sqlite_3.48.0-r4.S` | `/usr/lib/libsqlite3.so.0.8.6` | `sqlite-libs-3.48.0-r4` (with python3) | `libsqlite3.so.0*` | `0cd2f33152f67d2b77c8468184bbe0cef1d7e7f2` | ish-arm64 `bd14aa62/minis/` (2026-10-11) |
-| `aot_pillow_11.0.0-r0.S` | `/usr/lib/python3.12/site-packages/PIL/_imaging.cpython-312-aarch64-linux-musl.so` | `py3-pillow-11.0.0-r0` (`apk add`) | same file name | `4c527f1dd53c539fadb6e761f32fe1c97453f94e` | ish-arm64 `bd14aa62/minis/` (2026-10-11) |
-| `aot_libwebp_1.4.0-r0.S` | `/usr/lib/libwebp.so.7.1.9` | `libwebp-1.4.0-r0` (`apk add`) | `libwebp.so.7*` | `8ef75205b20db80a13c5a7cc73c4010bf5ee4d6f` | ish-arm64 `bd14aa62/minis/` (2026-10-11) |
-| `aot_libjpeg_3.0.4-r0.S` | `/usr/lib/libjpeg.so.8.3.2` | `libjpeg-turbo-3.0.4-r0` (`apk add`) | `libjpeg.so.8*` | `18c1b17b04d907c6774bf76263b9fa42e9408db8` | ish-arm64 `bd14aa62/minis/` (2026-10-11) |
-| `aot_numpy_2.1.3-r0.S` | `/usr/lib/python3.12/site-packages/numpy/_core/_multiarray_umath.cpython-312-aarch64-linux-musl.so` | `py3-numpy-2.1.3-r0` (`apk add`) | same file name | `04b4971c8e52a43f5c0608f64d7b13207b8c1c3e` | ish-arm64 `bd14aa62/minis/` (2026-10-11) |
-| `aot_pcre2_10.43-r0.S` | `/usr/lib/libpcre2-8.so.0.12.0` | `pcre2-10.43-r0` (with git / grep) | `libpcre2-8.so.0*` | `2a7cfd13f571d133069bf15c8e869ba13d2a4c5f` | recorded here (2026-10-11), `pcre_train2.sh` on rootfs A + git + ripgrep |
-| `aot_ssh_9.9_p2-r0.S` | `/usr/bin/ssh` | `openssh-client-default-9.9_p2-r0` (`apk add`) | `ssh` | `df1649582b7a74dc596ffcb440391796995dd202` | ish-arm64 `bd14aa62/minis/` (2026-10-11) |
-| `aot_scp_9.9_p2-r0.S` | `/usr/bin/scp` | `openssh-client-common-9.9_p2-r0` (`apk add`) | `scp` | `cbc5234e3d96db92e8acd726e6743ec76b66e03d` | ish-arm64 `bd14aa62/minis/` (2026-10-11) |
-| `aot_py_json_3.12.15-r0.S` | `/usr/lib/python3.12/lib-dynload/_json.cpython-312-aarch64-linux-musl.so` | `python3-3.12.15-r0` (`apk add`) | same file name | `a1d82af66c4470aa6cac49ca772927a2995ed297` | ish-arm64 `bd14aa62/minis/` (2026-10-11) |
-| `aot_py_hashlib_3.12.15-r0.S` | `/usr/lib/python3.12/lib-dynload/_hashlib.cpython-312-aarch64-linux-musl.so` | `python3-3.12.15-r0` (`apk add`) | same file name | `97a005a1b066e6bd4158eb271132e1b38c1be8cb` | ish-arm64 `bd14aa62/minis/` (2026-10-11) |
-| `aot_py_blake2_3.12.15-r0.S` | `/usr/lib/python3.12/lib-dynload/_blake2.cpython-312-aarch64-linux-musl.so` | `python3-3.12.15-r0` (`apk add`) | same file name | `f4f542cf566ffe62953373b6e54602f614df6951` | ish-arm64 `bd14aa62/minis/` (2026-10-11) |
-| `aot_py_struct_3.12.15-r0.S` | `/usr/lib/python3.12/lib-dynload/_struct.cpython-312-aarch64-linux-musl.so` | `python3-3.12.15-r0` (`apk add`) | same file name | `6cfef1a2458b6dcc2f396ec8f2b9d9ebb771bba1` | ish-arm64 `bd14aa62/minis/` (2026-10-11) |
-| `aot_py_datetime_3.12.15-r0.S` | `/usr/lib/python3.12/lib-dynload/_datetime.cpython-312-aarch64-linux-musl.so` | `python3-3.12.15-r0` (`apk add`) | same file name | `e361da74dd7d72b332863d47c2dfe3f52026d916` | ish-arm64 `bd14aa62/minis/` (2026-10-11) |
-| `aot_py_binascii_3.12.15-r0.S` | `/usr/lib/python3.12/lib-dynload/binascii.cpython-312-aarch64-linux-musl.so` | `python3-3.12.15-r0` (`apk add`) | same file name | `dd90d3e7366c8149d54e58c13669f05e76e48e60` | ish-arm64 `bd14aa62/minis/` (2026-10-11) |
-| `aot_py_math_3.12.15-r0.S` | `/usr/lib/python3.12/lib-dynload/math.cpython-312-aarch64-linux-musl.so` | `python3-3.12.15-r0` (`apk add`) | same file name | `67f6d6a06bb8f7453d482c52f6ef4bc6fb720937` | ish-arm64 `bd14aa62/minis/` (2026-10-11) |
-| `aot_py_zlib_3.12.15-r0.S` | `/usr/lib/python3.12/lib-dynload/zlib.cpython-312-aarch64-linux-musl.so` | `python3-3.12.15-r0` (`apk add`) | same file name | `fad09a48ab85c708fbd9bc458f4b1ac1ed129055` | ish-arm64 `bd14aa62/minis/` (2026-10-11) |
-| `aot_py_socket_3.12.15-r0.S` | `/usr/lib/python3.12/lib-dynload/_socket.cpython-312-aarch64-linux-musl.so` | `python3-3.12.15-r0` (`apk add`) | same file name | `d3f34d4d8f288f9f9324bf303dc3b25c8969b533` | ish-arm64 `bd14aa62/minis/` (2026-10-11) |
-| `aot_py_select_3.12.15-r0.S` | `/usr/lib/python3.12/lib-dynload/select.cpython-312-aarch64-linux-musl.so` | `python3-3.12.15-r0` (`apk add`) | same file name | `109bd4dae0f995d654c1e0b4346eba111c6aa8c1` | ish-arm64 `bd14aa62/minis/` (2026-10-11) |
+| `aot_musl_1.2.6-r7.S` | `/lib/ld-musl-aarch64.so.1` | `musl-1.2.6-r7` (bundled rootfs) | `ld-musl-aarch64.so.1*` | `fadc16421bbc67944a2345245acab0a52cbd9c82` | Alpine 3.25 |
+| `aot_busybox_1.38.0-r13.S` | `/bin/busybox` | `busybox-1.38.0-r13` (bundled rootfs) | same file name | `3d8585592f11d3673a845f8e322dbce28f2e5106` | Alpine 3.25 |
+| `aot_python3_3.14.11-r0.S` | `/usr/lib/libpython3.14.so.1.0` | `python3-3.14.11-r0` (`apk add`) | `libpython3.14.so.1*` | `66aa832ccb7e34cc3352edc41dc3efc0fe1fe835` | Alpine 3.25 |
+| `aot_nodejs_26.15.1-r0.S` | `/usr/bin/node` | `nodejs-26.15.1-r0` (`apk add`) | same file name | `e23cc38f45fd7ba42e70f3c3cc5a920f8fb5e0b2` | Alpine 3.25 |
+| `aot_pillow_13.0.0-r0.S` | `/usr/lib/python3.14/site-packages/PIL/_imaging.cpython-314-aarch64-linux-musl.so` | `py3-pillow-13.0.0-r0` (`apk add`) | same file name | `e08279ec8f03645a407c413afbbe1a45a9faac4a` | Alpine 3.25 community |
+| `aot_libwebp_1.6.0-r0.S` | `/usr/lib/libwebp.so.7.2.0` | `libwebp-1.6.0-r0` (`apk add`) | `libwebp.so.7*` | `5bf1eac27c880567d45e9f14dcaa24fe25bc36df` | Alpine 3.25 |
+| `aot_libjpeg_3.1.3-r0.S` | `/usr/lib/libjpeg.so.8.3.2` | `libjpeg-turbo-3.1.3-r0` (`apk add`) | `libjpeg.so.8*` | `f709037a5fed6ce4b169051af312732ab71c5856` | Alpine 3.25 |
+| `aot_numpy_2.5.5-r0.S` | `/usr/lib/python3.14/site-packages/numpy/_core/_multiarray_umath.cpython-314-aarch64-linux-musl.so` | `py3-numpy-2.5.5-r0` (`apk add`) | same file name | `f2569ebdd668b1a4f4979cd1966dbb80be52f87b` | Alpine 3.25 community |
+| `aot_zlib_1.4-r0.S` | `/usr/lib/libz.so.1.4` | `zlib-1.4-r0` (bundled rootfs) | `libz.so.1*` | `cfb931b69d97a24021c95378d39275bf2485683f` | Alpine 3.25 |
+| `aot_sqlite_3.54.1-r1.S` | `/usr/lib/libsqlite3.so.3.54.1` | `sqlite-libs-3.54.1-r1` (`apk add`) | `libsqlite3.so.0*` | `7c2f6350cec833193a262111ad42d0008e8951a5` | Alpine 3.25 |
+| `aot_libcrypto_3.5.10-r0.S` | `/usr/lib/libcrypto.so.3` | `libcrypto3-3.5.10-r0` (bundled rootfs) | `libcrypto.so.3*` | `89d2ff3eeba7f8ad145991d06607cb5074e92857` | Alpine 3.25 |
+| `aot_libssl_3.5.10-r0.S` | `/usr/lib/libssl.so.3` | `libssl3-3.5.10-r0` (bundled rootfs) | `libssl.so.3*` | `eb7d9396fee9d24dbece430b7acce341cc592c0f` | Alpine 3.25 |
+| `aot_pcre2_10.49-r0.S` | `/usr/lib/libpcre2-8.so.0.16.1` | `pcre2-10.49-r0` (`apk add`) | `libpcre2-8.so.0*` | `dc2b0abaae08acaad33b169ed1bc75c0c7b02575` | Alpine 3.25 |
+| `aot_ssh_10.6_p2-r0.S` | `/usr/bin/ssh` | `openssh-client-default-10.6_p2-r0` (`apk add`) | same file name | `97a226c72ed7ee4d011665e7155dcc862ba61928` | Alpine 3.25 |
+| `aot_scp_10.6_p2-r0.S` | `/usr/bin/scp` | `openssh-client-common-10.6_p2-r0` (`apk add`) | same file name | `1dc1a446ef72a0d1b5414cc1cb579a460c6586dd` | Alpine 3.25 |
+| `aot_py_json_3.14.11-r0.S` | `/usr/lib/python3.14/lib-dynload/_json.cpython-314-aarch64-linux-musl.so` | `python3-3.14.11-r0` (`apk add`) | same file name | `a1d82af66c4470aa6cac49ca772927a2995ed297` | Alpine 3.25 |
+| `aot_py_hashlib_3.14.11-r0.S` | `/usr/lib/python3.14/lib-dynload/_hashlib.cpython-314-aarch64-linux-musl.so` | `python3-3.14.11-r0` (`apk add`) | same file name | `f887898d73342a304f45734a924ec8d6d4b9f647` | Alpine 3.25 |
+| `aot_py_blake2_3.14.11-r0.S` | `/usr/lib/python3.14/lib-dynload/_blake2.cpython-314-aarch64-linux-musl.so` | `python3-3.14.11-r0` (`apk add`) | same file name | `fe37047a263c2d111c4e6ce7d1e04ab2bdd028b1` | Alpine 3.25 |
+| `aot_py_struct_3.14.11-r0.S` | `/usr/lib/python3.14/lib-dynload/_struct.cpython-314-aarch64-linux-musl.so` | `python3-3.14.11-r0` (`apk add`) | same file name | `f4c2f02746c90b575eab21d77586ac925580ce6b` | Alpine 3.25 |
+| `aot_py_binascii_3.14.11-r0.S` | `/usr/lib/python3.14/lib-dynload/binascii.cpython-314-aarch64-linux-musl.so` | `python3-3.14.11-r0` (`apk add`) | same file name | `97b7481bdd4ede827e44ae1502b5fb36c93436b8` | Alpine 3.25 |
+| `aot_py_math_3.14.11-r0.S` | `/usr/lib/python3.14/lib-dynload/math.cpython-314-aarch64-linux-musl.so` | `python3-3.14.11-r0` (`apk add`) | same file name | `caa06f64307861ede3986856c6b85ad41a7bdc04` | Alpine 3.25 |
+| `aot_py_zlib_3.14.11-r0.S` | `/usr/lib/python3.14/lib-dynload/zlib.cpython-314-aarch64-linux-musl.so` | `python3-3.14.11-r0` (`apk add`) | same file name | `738e1b81e7ad6e63a38c0e2e36b33e6dbe507903` | Alpine 3.25 |
+| `aot_py_socket_3.14.11-r0.S` | `/usr/lib/python3.14/lib-dynload/_socket.cpython-314-aarch64-linux-musl.so` | `python3-3.14.11-r0` (`apk add`) | same file name | `e6f3f1d2de43246ca4946880bc38c18d11a0f4f4` | Alpine 3.25 |
+| `aot_py_select_3.14.11-r0.S` | `/usr/lib/python3.14/lib-dynload/select.cpython-314-aarch64-linux-musl.so` | `python3-3.14.11-r0` (`apk add`) | same file name | `c78cda093afff618bc65939e570508015e8cd91d` | Alpine 3.25 |
 
 **Provenance (2026-09-26).**
 - "ish-arm64 set": `benchmark/aojit/images/daf8fcc7/`
@@ -226,31 +226,30 @@ at partial speed.
 
 | Image | Recorded with | Module | Workload |
 |---|---|---|---|
-| `aot_musl_1.2.5-r8.S` | `record.sh` (`musl`) | `ld-musl` | `deps/ish/benchmark/aojit/guest/shell/musl_train.sh` |
-| `aot_busybox_1.37.0-r8.S` | `record.sh` (`busybox`) | `/bin/busybox` | `deps/ish/benchmark/aojit/guest/busybox/busybox_train.sh` |
-| `aot_zlib_1.3.1-r2.S` | `record.sh` (`zlib`) | `libz.so` | `deps/ish/benchmark/aojit/guest/zlib/zlib_train.sh` |
-| `aot_libcrypto_3.3.2-r4.S` | `tools/record_local.sh libcrypto` | `libcrypto.so` | `deps/ish/benchmark/aojit/guest/net/tls_train.sh` |
-| `aot_libssl_3.3.2-r4.S` | `tools/record_local.sh libssl` | `libssl.so` | `deps/ish/benchmark/aojit/guest/net/tls_train.sh` |
-| `aot_python3_3.12.15-r0.S` | `record.sh` (`python`) | `libpython3.12` | `deps/ish/benchmark/aojit/guest/py/python_train.sh` |
-| `aot_nodejs_22.23.2-r0.S` | `record.sh` (`node`) | `/usr/bin/node` | `deps/ish/benchmark/aojit/guest/node/node_train.sh` |
-| `aot_sqlite_3.48.0-r4.S` | `record.sh` (`sqlite`) | `libsqlite3.so` | `deps/ish/benchmark/aojit/guest/net/sqlite_train.sh` |
-| `aot_pillow_11.0.0-r0.S` | `record.sh` (`imaging`) | `PIL/_imaging.cpython` | `deps/ish/benchmark/aojit/guest/pil/pil_train.sh` |
-| `aot_libwebp_1.4.0-r0.S` | `record.sh` (`webp`) | `libwebp.so` | `deps/ish/benchmark/aojit/guest/pil/pil_train.sh` |
-| `aot_libjpeg_3.0.4-r0.S` | `record.sh` (`jpeg`) | `libjpeg.so` | `deps/ish/benchmark/aojit/guest/pil/pil_train.sh` |
-| `aot_numpy_2.1.3-r0.S` | `record.sh` (`numpy`) | `_multiarray_umath` | `deps/ish/benchmark/aojit/guest/doc/numpy_train.sh` |
-| `aot_pcre2_10.43-r0.S` | `tools/record_local.sh pcre2` | `libpcre2-8.so` | `workloads/pcre_train.sh` |
+| `aot_musl_1.2.6-r7.S` | `record.sh` (`musl`) | `ld-musl` | `deps/ish/benchmark/aojit/guest/shell/musl_train.sh` |
+| `aot_busybox_1.38.0-r13.S` | `record.sh` (`busybox`) | `/bin/busybox` | `deps/ish/benchmark/aojit/guest/busybox/busybox_train.sh` |
+| `aot_zlib_1.4-r0.S` | `record.sh` (`zlib`) | `libz.so` | `deps/ish/benchmark/aojit/guest/zlib/zlib_train.sh` |
+| `aot_libcrypto_3.5.10-r0.S` | `tools/record_local.sh libcrypto` | `libcrypto.so` | `deps/ish/benchmark/aojit/guest/net/tls_train.sh` |
+| `aot_libssl_3.5.10-r0.S` | `tools/record_local.sh libssl` | `libssl.so` | `deps/ish/benchmark/aojit/guest/net/tls_train.sh` |
+| `aot_python3_3.14.11-r0.S` | `record.sh` (`python`) | `libpython3.14` | `deps/ish/benchmark/aojit/guest/py/python_train.sh` |
+| `aot_nodejs_26.15.1-r0.S` | `record.sh` (`node`) | `/usr/bin/node` | `deps/ish/benchmark/aojit/guest/node/node_train.sh` |
+| `aot_sqlite_3.54.1-r1.S` | `record.sh` (`sqlite`) | `libsqlite3.so` | `deps/ish/benchmark/aojit/guest/net/sqlite_train.sh` |
+| `aot_pillow_13.0.0-r0.S` | `record.sh` (`imaging`) | `PIL/_imaging.cpython-314` | `deps/ish/benchmark/aojit/guest/pil/pil_train.sh` |
+| `aot_libwebp_1.6.0-r0.S` | `record.sh` (`webp`) | `libwebp.so` | `deps/ish/benchmark/aojit/guest/pil/pil_train.sh` |
+| `aot_libjpeg_3.1.3-r0.S` | `record.sh` (`jpeg`) | `libjpeg.so` | `deps/ish/benchmark/aojit/guest/pil/pil_train.sh` |
+| `aot_numpy_2.5.5-r0.S` | `record.sh` (`numpy`) | `_multiarray_umath` | `deps/ish/benchmark/aojit/guest/doc/numpy_train.sh` |
+| `aot_pcre2_10.49-r0.S` | `tools/record_local.sh pcre2` | `libpcre2-8.so` | `workloads/pcre_train.sh` |
 | `aot_ssh_9.9_p2-r0.S` | `record.sh` (`ssh`) | `/usr/bin/ssh` | `deps/ish/benchmark/aojit/guest/ssh/ssh_train.sh` |
 | `aot_scp_9.9_p2-r0.S` | `record.sh` (`scp`) | `/usr/bin/scp` | `deps/ish/benchmark/aojit/guest/ssh/ssh_train.sh` |
-| `aot_py_json_3.12.15-r0.S` | `record.sh` (`pyjson`) | `lib-dynload/_json.cpython-312` | `deps/ish/benchmark/aojit/guest/pyext/pyext_train.sh` |
-| `aot_py_hashlib_3.12.15-r0.S` | `record.sh` (`pyhashlib`) | `lib-dynload/_hashlib.cpython-312` | `deps/ish/benchmark/aojit/guest/pyext/pyext_train.sh` |
-| `aot_py_blake2_3.12.15-r0.S` | `record.sh` (`pyblake2`) | `lib-dynload/_blake2.cpython-312` | `deps/ish/benchmark/aojit/guest/pyext/pyext_train.sh` |
-| `aot_py_struct_3.12.15-r0.S` | `record.sh` (`pystruct`) | `lib-dynload/_struct.cpython-312` | `deps/ish/benchmark/aojit/guest/pyext/pyext_train.sh` |
-| `aot_py_datetime_3.12.15-r0.S` | `record.sh` (`pydatetime`) | `lib-dynload/_datetime.cpython-312` | `deps/ish/benchmark/aojit/guest/pyext/pyext_train.sh` |
-| `aot_py_binascii_3.12.15-r0.S` | `record.sh` (`pybinascii`) | `lib-dynload/binascii.cpython-312` | `deps/ish/benchmark/aojit/guest/pyext/pyext_train.sh` |
-| `aot_py_math_3.12.15-r0.S` | `record.sh` (`pymath`) | `lib-dynload/math.cpython-312` | `deps/ish/benchmark/aojit/guest/pyext/pyext_train.sh` |
-| `aot_py_zlib_3.12.15-r0.S` | `record.sh` (`pyzlib`) | `lib-dynload/zlib.cpython-312` | `deps/ish/benchmark/aojit/guest/pyext/pyext_train.sh` |
-| `aot_py_socket_3.12.15-r0.S` | `record.sh` (`pysocket`) | `lib-dynload/_socket.cpython-312` | `deps/ish/benchmark/aojit/guest/pyext/pyext_train.sh` |
-| `aot_py_select_3.12.15-r0.S` | `record.sh` (`pyselect`) | `lib-dynload/select.cpython-312` | `deps/ish/benchmark/aojit/guest/pyext/pyext_train.sh` |
+| `aot_py_json_3.14.11-r0.S` | `record.sh` (`pyjson`) | `lib-dynload/json.cpython-314` | `deps/ish/benchmark/aojit/guest/pyext/pyext_train.sh` |
+| `aot_py_hashlib_3.14.11-r0.S` | `record.sh` (`pyhashlib`) | `lib-dynload/hashlib.cpython-314` | `deps/ish/benchmark/aojit/guest/pyext/pyext_train.sh` |
+| `aot_py_blake2_3.14.11-r0.S` | `record.sh` (`pyblake2`) | `lib-dynload/blake2.cpython-314` | `deps/ish/benchmark/aojit/guest/pyext/pyext_train.sh` |
+| `aot_py_struct_3.14.11-r0.S` | `record.sh` (`pystruct`) | `lib-dynload/struct.cpython-314` | `deps/ish/benchmark/aojit/guest/pyext/pyext_train.sh` |
+| `aot_py_binascii_3.14.11-r0.S` | `record.sh` (`pybinascii`) | `lib-dynload/binascii.cpython-314` | `deps/ish/benchmark/aojit/guest/pyext/pyext_train.sh` |
+| `aot_py_math_3.14.11-r0.S` | `record.sh` (`pymath`) | `lib-dynload/math.cpython-314` | `deps/ish/benchmark/aojit/guest/pyext/pyext_train.sh` |
+| `aot_py_zlib_3.14.11-r0.S` | `record.sh` (`pyzlib`) | `lib-dynload/zlib.cpython-314` | `deps/ish/benchmark/aojit/guest/pyext/pyext_train.sh` |
+| `aot_py_socket_3.14.11-r0.S` | `record.sh` (`pysocket`) | `lib-dynload/socket.cpython-314` | `deps/ish/benchmark/aojit/guest/pyext/pyext_train.sh` |
+| `aot_py_select_3.14.11-r0.S` | `record.sh` (`pyselect`) | `lib-dynload/select.cpython-314` | `deps/ish/benchmark/aojit/guest/pyext/pyext_train.sh` |
 
 ## Re-recording (after an ish or package upgrade)
 
