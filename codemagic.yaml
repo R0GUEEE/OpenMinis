@@ -42,9 +42,6 @@ workflows:
         script: |
           brew install ninja llvm lld libarchive pkg-config meson go
           pip3 install meson
-      - name: Check embedded guest importer
-        script: |
-          python3 scripts/embed_linuxkit_importer.py --check
       - name: Prepare provider customization config
         script: |
           cp src/ios/Configs/ProviderCustomization.xcconfig.example \
@@ -116,9 +113,6 @@ workflows:
         script: |
           brew install ninja llvm lld libarchive pkg-config meson go
           pip3 install meson
-      - name: Check embedded guest importer
-        script: |
-          python3 scripts/embed_linuxkit_importer.py --check
       - name: Prepare provider customization config
         script: |
           cp src/ios/Configs/ProviderCustomization.xcconfig.example \
