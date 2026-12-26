@@ -1088,6 +1088,23 @@ extension AIChatViewModel {
             toolOutput = memResult.output
             toolSuccess = memResult.success
 
+        case "scheduled_list":
+            let listed = ScheduledOffloadBridge.list() as? [String: Any] ?? [:]
+            let count = listed["count"] as? Int ?? 0
+            let body: String
+            if let data = try? JSONSerialization.data(withJSONObject: listed, options: [.prettyPrinted, .sortedKeys]),
+               let text = String(data: data, encoding: .utf8) {
+                body = text
+            } else {
+                body = "Error: could not serialize scheduled jobs."
+            }
+            let output = count == 0 ? "No scheduled jobs." : body
+            if msgIdx < messages.count, blockIdx < messages[msgIdx].blocks.count {
+                messages[msgIdx].blocks[blockIdx].content = output
+            }
+            toolOutput = output
+            toolSuccess = !output.hasPrefix("Error:")
+
         case "memory_get":
             let memResult = executeMemoryGet(from: argsJson)
             if msgIdx < messages.count, blockIdx < messages[msgIdx].blocks.count {

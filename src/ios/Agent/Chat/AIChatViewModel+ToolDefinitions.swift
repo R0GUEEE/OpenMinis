@@ -151,8 +151,15 @@ extension AIChatViewModel {
                     "scope": AgentToolParam(type: .string, description: "Memory scope to search: 'daily' for daily logs only, 'all' for daily logs + GLOBAL.md.", enumValues: ["daily", "all"]),
                     "keywords": AgentToolParam(type: .string, description: "Space-separated keywords for fuzzy matching (e.g. 'python preference' or 'API key setup'). All keywords must appear in a line or its surrounding context for a match. Leave empty to return full memory files."),
                 ],
+            ))
+            tools.append(AgentToolDefinition(
+                name: "scheduled_list",
+                description: "List the scheduled and recurring agent jobs in Minis (timers, loops, cron-style runs, chained jobs). Read-only. Returns each job's id, title, trigger, target, state, enabled flag, next fire time and last result. Use this to answer questions about what is scheduled before creating or changing anything.",
+                parameters: [
+                    "tool_title": AgentToolParam(type: .string, description: "A concise 5-10 word summary of what this tool call does, shown to the user (e.g. 'Check scheduled jobs', 'List upcoming runs'). Use the same language as the user."),
+                ],
                 required: ["tool_title"],
-                propertyOrdering: ["tool_title", "scope", "keywords"]
+                propertyOrdering: ["tool_title"]
             ))
         }
 
