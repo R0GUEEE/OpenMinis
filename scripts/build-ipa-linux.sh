@@ -228,7 +228,7 @@ with_shims() { PATH="$SHIM:$PATH" "$@"; }
 # ── Native dependencies ────────────────────────────────────────────────────
 if [ "$REBUILD" = 1 ]; then
   rm -rf "$DEPS"/{lame-build,frameworks,libs,include,resources,build/rclone} \
-         "$DEPS"/ish/{build-ios,build-native} "$DEPS/ffmpeg-6.1.7/build-ios"
+         "$DEPS"/ish/{build-ios,build-native} "$DEPS/ffmpeg-6.1.2/build-ios"
 fi
 
 if [ ! -e "$DEPS/ish/meson.build" ]; then

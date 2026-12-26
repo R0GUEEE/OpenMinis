@@ -2,7 +2,7 @@
 set -e
 
 # ============================================================================
-# FFmpeg 6.1.7 Build Script for iOS Dynamic Framework
+# FFmpeg 6.1.2 Build Script for iOS Dynamic Framework
 # ============================================================================
 # Builds FFmpeg as individual .framework bundles plus an umbrella framework
 # (FFmpeg.framework) for iOS arm64 with VideoToolbox hardware encoding/decoding.
@@ -30,13 +30,13 @@ set -e
 #                                   built so far, rewrapped after each run
 #
 # The Simulator build runs in its own copy of the patched source tree
-# (ffmpeg-6.1.7-iphonesimulator/): FFmpeg configures in place and refuses an
+# (ffmpeg-6.1.2-iphonesimulator/): FFmpeg configures in place and refuses an
 # out-of-tree build once the device build has configured the source tree.
 # MP3 encoding needs ./build_lame.sh --simulator first.
 # ============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-FFMPEG_DIR="$SCRIPT_DIR/ffmpeg-6.1.7"
+FFMPEG_DIR="$SCRIPT_DIR/ffmpeg-6.1.2"
 BUILD_DIR="$FFMPEG_DIR/build-ios"
 FRAMEWORK_DIR="$SCRIPT_DIR/frameworks/FFmpeg.framework"
 FRAMEWORKS_BASE="$SCRIPT_DIR/frameworks"
@@ -60,7 +60,7 @@ MIN_FLAG="-miphoneos-version-min=$IOS_DEPLOYMENT_TARGET"
 PLIST_PLATFORM="iPhoneOS"
 LAME_DIR="$SCRIPT_DIR/lame-build"
 if [ "$PLATFORM" == "iphonesimulator" ]; then
-    FFMPEG_DIR="$SCRIPT_DIR/ffmpeg-6.1.7-iphonesimulator"
+    FFMPEG_DIR="$SCRIPT_DIR/ffmpeg-6.1.2-iphonesimulator"
     BUILD_DIR="$FFMPEG_DIR/build-ios"
     FRAMEWORKS_BASE="$SCRIPT_DIR/frameworks/iphonesimulator"
     FRAMEWORK_DIR="$FRAMEWORKS_BASE/FFmpeg.framework"
@@ -102,7 +102,7 @@ clean_build() {
     rm -rf "$BUILD_DIR"
     rm -rf "$FRAMEWORK_DIR"
     rm -rf "$FRAMEWORKS_BASE"/lib*.framework
-    rm -rf "$SCRIPT_DIR/ffmpeg-6.1.7-iphonesimulator" "$SCRIPT_DIR/frameworks/iphonesimulator"
+    rm -rf "$SCRIPT_DIR/ffmpeg-6.1.2-iphonesimulator" "$SCRIPT_DIR/frameworks/iphonesimulator"
     rm -rf "$FRAMEWORKS_BASE"/*.xcframework
 
     # Revert main rename patch if applied
@@ -149,7 +149,7 @@ check_prerequisites() {
 # Download the FFmpeg release tarball (first run / fresh clone)
 # ============================================================================
 fetch_ffmpeg_source() {
-    local version="6.1.7"
+    local version="6.1.2"
     local tarball="ffmpeg-${version}.tar.xz"
     local url="https://ffmpeg.org/releases/${tarball}"
     local tmp
@@ -470,9 +470,9 @@ package_framework() {
     <key>CFBundlePackageType</key>
     <string>FMWK</string>
     <key>CFBundleShortVersionString</key>
-    <string>6.1.7</string>
+    <string>6.1.2</string>
     <key>CFBundleVersion</key>
-    <string>6.1.7</string>
+    <string>6.1.2</string>
     <key>MinimumOSVersion</key>
     <string>14.0</string>
     <key>CFBundleSupportedPlatforms</key>
@@ -539,7 +539,7 @@ PLISTEOF
     cat > "$FRAMEWORK_DIR/Headers/FFmpeg.h" << 'EOF'
 /*
  * FFmpeg.framework - Umbrella Header
- * FFmpeg 6.1.7 built for iOS arm64 with VideoToolbox
+ * FFmpeg 6.1.2 built for iOS arm64 with VideoToolbox
  */
 
 #ifndef FFMPEG_FRAMEWORK_H
@@ -591,9 +591,9 @@ EOF
     <key>CFBundlePackageType</key>
     <string>FMWK</string>
     <key>CFBundleShortVersionString</key>
-    <string>6.1.7</string>
+    <string>6.1.2</string>
     <key>CFBundleVersion</key>
-    <string>6.1.7</string>
+    <string>6.1.2</string>
     <key>MinimumOSVersion</key>
     <string>14.0</string>
     <key>CFBundleSupportedPlatforms</key>
@@ -643,7 +643,7 @@ make_xcframeworks() {
 print_summary() {
     echo ""
     echo "============================================================"
-    echo -e "${GREEN}🎉 FFmpeg 6.1.7 iOS Framework Build Complete!${NC}"
+    echo -e "${GREEN}🎉 FFmpeg 6.1.2 iOS Framework Build Complete!${NC}"
     echo "============================================================"
     echo ""
     echo "Umbrella: $FRAMEWORK_DIR"
@@ -680,7 +680,7 @@ print_summary() {
 main() {
     echo ""
     echo "============================================================"
-    echo "  FFmpeg 6.1.7 iOS Dynamic Framework Builder"
+    echo "  FFmpeg 6.1.2 iOS Dynamic Framework Builder"
     echo "  Target: arm64, iOS $IOS_DEPLOYMENT_TARGET+"
     echo "  Features: VideoToolbox hardware encoding/decoding"
     echo "============================================================"

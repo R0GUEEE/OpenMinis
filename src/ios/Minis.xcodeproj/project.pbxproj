@@ -4945,7 +4945,7 @@
 			repositoryURL = "https://github.com/helloooideeeeea/RealTimeCutVADLibrary.git";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 1.0.14;
+				minimumVersion = 1.0.0;
 			};
 		};
 		E52000020 /* XCRemoteSwiftPackageReference "SwiftAnthropic" */ = {
@@ -4953,7 +4953,7 @@
 			repositoryURL = "https://github.com/jamesrochabrun/SwiftAnthropic";
 			requirement = {
 				kind = exactVersion;
-				version = 2.2.2;
+				version = 2.2.0;
 			};
 		};
 		E5M000020 /* XCRemoteSwiftPackageReference "swift-cmark" */ = {
@@ -4961,7 +4961,7 @@
 			repositoryURL = "https://github.com/swiftlang/swift-cmark";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 0.9.0;
+				minimumVersion = 0.4.0;
 			};
 		};
 		E5X000020 /* XCRemoteSwiftPackageReference "SwiftMath" */ = {
@@ -4969,7 +4969,7 @@
 			repositoryURL = "https://github.com/mgriebling/SwiftMath";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 1.8.1;
+				minimumVersion = 1.7.3;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
