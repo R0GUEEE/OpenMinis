@@ -3,10 +3,9 @@
 # Runs the native dependency scripts in the order BUILDING.md documents, then
 # builds the Minis scheme for a device destination without code signing.
 #
-# Needs a GitLab runner tagged `macos` with Xcode installed. GitLab's hosted
-# macOS runners are a paid feature; without one this pipeline does not run.
-# This file has NOT been run end to end: the dependency scripts were not
-# exercised on a runner when it was written.
+# Uses GitLab's shared macOS runners, tagged saas-macos-medium-m1. The tag
+# must match exactly: a job tagged `macos` waits forever because no runner
+# carries it. This file has NOT been run end to end yet.
 
 stages:
   - deps
@@ -18,7 +17,7 @@ variables:
 
 .macos:
   tags:
-    - macos
+    - saas-macos-medium-m1
 
 deps:
   extends: .macos
