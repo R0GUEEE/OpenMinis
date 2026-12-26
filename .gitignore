@@ -148,6 +148,8 @@ deps/lame-3.100/config.status
 deps/lame-3.100/config.h
 deps/lame-3.100/libtool
 deps/lame-3.100/**/stamp-h1
+deps/lame-3.100/**/*.o
+deps/lame-3.100/**/*.lo
 deps/lame-3.100/**/*.la
 deps/lame-3.100/**/*.lai
 deps/lame-3.100/**/.libs/

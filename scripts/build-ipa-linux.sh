@@ -238,8 +238,6 @@ fi
 
 if [ ! -f "$DEPS/lame-build/lib/libmp3lame.a" ]; then
   step "LAME"
-  # The repository tracks stale macOS-built .o files; make must not reuse them.
-  find "$DEPS/lame-3.100" -name '*.c' -exec touch {} +
   with_shims "$DEPS/build_lame.sh"
 fi
 
