@@ -71,11 +71,6 @@ struct TerminalKeyboardAccessory: View {
                     onPaste()
                 }
 
-                // [T-terminal-copy-all] Beside Paste: the two pasteboard actions together.
-                QuickCommandButton(label: AppLocalized("Copy All"), icon: "doc.on.doc") {
-                    onCopyAll()
-                }
-
                 // Escape
                 QuickCommandButton(label: "Esc", icon: "escape") {
                     onInput(Data([0x1B]))

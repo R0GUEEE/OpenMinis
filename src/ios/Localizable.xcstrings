@@ -273846,6 +273846,28 @@
         }
       }
     },
+    "Clear Screen" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear Screen"
+          }
+        }
+      }
+    },
+    "Rootfs" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rootfs"
+          }
+        }
+      }
+    },
     "Copy All" : {
       "localizations" : {
         "ar" : {

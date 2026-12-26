@@ -140,10 +140,30 @@ struct ISHTerminalView: View {
                 }
             }
             ToolbarItem(placement: .navigationBarTrailing) {
-                Button {
-                    viewModel.clearScreen()
+                Menu {
+                    Button {
+                        copyAllOutput()
+                    } label: {
+                        Label(AppLocalized("Copy All"), systemImage: "doc.on.doc")
+                    }
+                    Button {
+                        showFileBrowser = true
+                    } label: {
+                        Label(AppLocalized("Files"), systemImage: "folder")
+                    }
+                    Button {
+                        showRootfsManagement = true
+                    } label: {
+                        Label(AppLocalized("Rootfs"), systemImage: "gear")
+                    }
+                    Divider()
+                    Button(role: .destructive) {
+                        viewModel.clearScreen()
+                    } label: {
+                        Label(AppLocalized("Clear Screen"), systemImage: "paintbrush")
+                    }
                 } label: {
-                    Image(systemName: "paintbrush")
+                    Image(systemName: "ellipsis.circle")
                 }
             }
         }
