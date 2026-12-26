@@ -1,0 +1,54 @@
+# CI: build the iOS app on a macOS runner.
+#
+# Runs the native dependency scripts in the order BUILDING.md documents, then
+# builds the Minis scheme for a device destination without code signing.
+#
+# Needs a GitLab runner tagged `macos` with Xcode installed. GitLab's hosted
+# macOS runners are a paid feature; without one this pipeline does not run.
+# This file has NOT been run end to end: the dependency scripts were not
+# exercised on a runner when it was written.
+
+stages:
+  - deps
+  - build
+
+variables:
+  GIT_SUBMODULE_STRATEGY: recursive
+  BUILD_CONFIG: Debug
+
+.macos:
+  tags:
+    - macos
+
+deps:
+  extends: .macos
+  stage: deps
+  script:
+    - ./deps/build_lame.sh
+    - ./deps/build_ffmpeg.sh
+    - ./deps/build_ish.sh
+    - ./deps/prepare_alpine_rootfs.sh
+    - ./deps/build_rclone_ios.sh
+  artifacts:
+    expire_in: 1 week
+    paths:
+      - deps/lame-build/
+      - deps/frameworks/
+      - deps/libs/
+      - deps/include/
+      - deps/resources/
+
+build:
+  extends: .macos
+  stage: build
+  needs: [deps]
+  script:
+    - xcodebuild -version
+    - xcodebuild -project src/ios/Minis.xcodeproj -scheme Minis
+        -configuration "$BUILD_CONFIG" -destination 'generic/platform=iOS'
+        CODE_SIGNING_ALLOWED=NO build
+  artifacts:
+    when: on_failure
+    expire_in: 1 week
+    paths:
+      - ~/Library/Developer/Xcode/DerivedData/*/Logs/Build/
