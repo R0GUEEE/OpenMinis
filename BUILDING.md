@@ -86,7 +86,17 @@ The Metal Toolchain matters even though the build succeeds without it: FFmpeg's
 drops** the Metal-backed `yadif_videotoolbox` deinterlace filter. Check with
 `xcrun -sdk iphoneos metal --version` before running `build_ffmpeg.sh`.
 
-### 1. Build the native dependencies
+### 1. Get the native dependencies
+
+If `deps/` is unmodified, a prebuilt bundle may exist for it. This downloads it
+and needs none of the Homebrew, Meson or Go tools above:
+
+```sh
+./scripts/native-deps.sh fetch
+```
+
+It exits with code 3 when no bundle matches your `deps/`. In that case, or if
+you prefer to, build from source.
 
 Run these from the repository root, **in this order** — FFmpeg links against
 LAME, so LAME must exist first or MP3 encoding is silently dropped:
