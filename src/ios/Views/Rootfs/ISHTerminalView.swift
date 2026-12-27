@@ -32,7 +32,7 @@ struct ISHTerminalView: View {
     @State private var linkPreviewURL: URL?
     /// Track whether a sheet is presented so we can resign first responder
     /// and stop fighting with text fields inside the sheet.
-    private var isSheetPresented: Bool { showFileBrowser || showRootfsManagement }
+    private var isSheetPresented: Bool { showFileBrowser || showRootfsManagement || showTerminalSettings }
 
     /// Scrollback search state. The bar is shown from the toolbar menu; the
     /// matches are recomputed from the active buffer each time the query changes.
@@ -94,7 +94,7 @@ struct ISHTerminalView: View {
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .onSubmit { stepSearch(forward: true) }
-                .onChange(of: searchQuery) { _, _ in runSearch() }
+                .onChange(of: searchQuery) { _ in runSearch() }
             Text(searchMatches.isEmpty
                  ? (searchQuery.isEmpty ? "" : AppLocalized("No matches"))
                  : "\((searchIndex ?? 0) + 1)/\(searchMatches.count)")
@@ -257,6 +257,7 @@ struct ISHTerminalView: View {
                         Label(AppLocalized("Terminal Settings"), systemImage: "textformat.size")
                     }
                     Divider()
+                    Button(role: .destructive) {
                         viewModel.clearScreen()
                     } label: {
                         Label(AppLocalized("Clear Screen"), systemImage: "paintbrush")

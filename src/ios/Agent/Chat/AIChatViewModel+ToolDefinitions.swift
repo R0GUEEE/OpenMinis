@@ -151,6 +151,8 @@ extension AIChatViewModel {
                     "scope": AgentToolParam(type: .string, description: "Memory scope to search: 'daily' for daily logs only, 'all' for daily logs + GLOBAL.md.", enumValues: ["daily", "all"]),
                     "keywords": AgentToolParam(type: .string, description: "Space-separated keywords for fuzzy matching (e.g. 'python preference' or 'API key setup'). All keywords must appear in a line or its surrounding context for a match. Leave empty to return full memory files."),
                 ],
+                required: ["tool_title"],
+                propertyOrdering: ["tool_title", "scope", "keywords"]
             ))
             tools.append(AgentToolDefinition(
                 name: "scheduled_list",

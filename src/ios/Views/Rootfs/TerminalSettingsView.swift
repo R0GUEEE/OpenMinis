@@ -47,7 +47,7 @@ struct TerminalSettingsView: View {
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
-                .onChange(of: themeRaw) { _, _ in
+                .onChange(of: themeRaw) { _ in
                     TerminalPalette.reloadTheme()
                 }
             } header: {

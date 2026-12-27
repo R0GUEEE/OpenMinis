@@ -1089,8 +1089,13 @@ extension AIChatViewModel {
             toolSuccess = memResult.success
 
         case "scheduled_list":
-            let listed = ScheduledOffloadBridge.list() as? [String: Any] ?? [:]
-            let count = listed["count"] as? Int ?? 0
+            // Read the registry directly: this runs on the main actor, and
+            // ScheduledOffloadBridge.list() blocks its caller on a main-actor
+            // task, which would deadlock here. Same shape as the CLI's list.
+            let registry = AgentJobRegistry.shared
+            let jobs = registry.list().map { registry.jobDict($0) }
+            let count = jobs.count
+            let listed: [String: Any] = ["tasks": jobs, "count": count]
             let body: String
             if let data = try? JSONSerialization.data(withJSONObject: listed, options: [.prettyPrinted, .sortedKeys]),
                let text = String(data: data, encoding: .utf8) {
