@@ -1,4 +1,4 @@
 [submodule "deps/ish"]
 	path = deps/ish
-	url = https://github.com/OpenMinis/ish-arm64.git
-	branch = master
+	url = https://github.com/R0GUEEE/AOK-Workstation.git
+	branch = minis-port

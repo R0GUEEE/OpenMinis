@@ -11,12 +11,6 @@
 #import "../Diagnostics/CrashSignalPolicy.h"    // minis_signal_finish
 #import "Minis-Swift.h"   // MinisContainerDns (ContainerDnsSettings, NetworkMonitor.swift)
 
-// [T-ios-aojit] AOT runtime entry points (deps/ish asbestos/guest-arm64/jit.h,
-// which is not part of the copied headers). libish is built with -Djit=true
-// -Djit_emit=false, so these always exist.
-int jit_control(const char *cmd, size_t len);
-size_t jit_describe(char *buf, size_t size);
-static NSString *const AOJITEnabledDefaultsKey = @"aojitEnabled";
 // [GH#175] For sizeof(sockaddr_un.sun_path) — the Darwin HOST limit that
 // iSH's unchecked sprintf in fs/sock.c writes into. Safe to include here:
 // this file does not pull in ish/fs/sock.h, so there is no clash with iSH's
@@ -34,7 +28,17 @@ static NSString *const AOJITEnabledDefaultsKey = @"aojitEnabled";
 #include "ish/fs/path.h"
 #include "ish/fs/fd.h"
 #include "ish/emu/cpu.h"
+#if __has_include("ish/kernel/host_policy.h")
+#define MINIS_AOK_KERNEL 1
+#else
+#define MINIS_AOK_KERNEL 0
+#endif
+#if !MINIS_AOK_KERNEL
 #include "ish/kernel/mm.h"
+#else
+#include "ish/kernel/host_policy.h"
+#include "ish/platform/platform.h"
+#endif
 #include "ish/kernel/freeze_watch.h"   // [T-ish-freeze-watch]
 #import "ISHShellExecutor.h"            // ISHShellSpawnPendingSinceNs
 #include <os/proc.h>
@@ -402,6 +406,7 @@ static int minis_fork_memory_guard(void) {
     return 0;
 }
 
+#if !MINIS_AOK_KERNEL
 #pragma mark - JIT Crash Recovery Handler
 
 // Thread-local JIT recovery state (defined in asbestos.c)
@@ -791,6 +796,9 @@ not_recoverable: ;
 // older than 2s fails closed. This function just reports the truth on a 250ms
 // timer plus on OS memory-pressure events. If it ever stops running, the
 // staleness rule brakes the guest rather than letting it allocate blind.
+// AOK reads the host's own jetsam headroom and pressure source. Feed it the
+// app's footprint and available memory too, then let it make the admission
+// decision; no legacy anon-page ledger is needed.
 static void ish_memory_governor_tick(bool pressureCritical) {
     task_vm_info_data_t info;
     mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
@@ -799,750 +807,32 @@ static void ish_memory_governor_tick(bool pressureCritical) {
         footprint = info.phys_footprint;
     uint64_t avail = (uint64_t)ish_available_memory();
     if (footprint == 0 || avail == 0)
-        return; // couldn't measure — the staleness rule handles a dead feed
+        return;
     ish_set_memory_status(footprint + avail, avail, pressureCritical);
 }
 
 static void ish_memory_governor_start(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        host_mem_pressure_start();
         dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
-        // 250ms cadence: guest dirtying is bounded by emulation speed
-        // (~40 MB/s measured in the 2026-08-24 incident), so per-tick
-        // overshoot is ~10 MB against a 10%-of-limit brake margin.
         static dispatch_source_t timer;
         timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
-        dispatch_source_set_timer(timer, DISPATCH_TIME_NOW,
-                                  250 * NSEC_PER_MSEC, 50 * NSEC_PER_MSEC);
+        dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC, 50 * NSEC_PER_MSEC);
         dispatch_source_set_event_handler(timer, ^{ ish_memory_governor_tick(false); });
         dispatch_resume(timer);
-        // OS pressure events arrive faster than any poll — treat CRITICAL as
-        // an immediate brake regardless of our own arithmetic.
         static dispatch_source_t pressure;
-        pressure = dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE,
-                                          0,
-                                          DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL,
-                                          q);
+        pressure = dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0,
+                                          DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL, q);
         dispatch_source_set_event_handler(pressure, ^{
             bool critical = (dispatch_source_get_data(pressure) & DISPATCH_MEMORYPRESSURE_CRITICAL) != 0;
             ish_memory_governor_tick(critical);
         });
         dispatch_resume(pressure);
     });
-    // Synchronous first feed so footprint mode is active before the first
-    // guest process ever runs — the ledger below stays as the fallback for
-    // the (never-observed) case where both measurements return zero.
-    ish_memory_governor_tick(false);
 }
 
-static void embedded_die_handler(const char *msg) {
-    // Log to stderr (captured by LoggingManager)
-    char buf[4096];
-    int len = snprintf(buf, sizeof(buf), "\n=== iSH FATAL: %s ===\n", msg);
-    write(STDERR_FILENO, buf, len);
-    NSLog(@"ISHKernel: die() called: %s", msg);
-
-    // Block all signals and suspend this thread forever.
-    // pthread_exit() triggers SIGTRAP on iOS in certain thread states,
-    // crashing the entire app. The iSH task thread is expendable — parking
-    // it is safe and avoids taking down the process.
-    sigset_t all;
-    sigfillset(&all);
-    pthread_sigmask(SIG_BLOCK, &all, NULL);
-    select(0, NULL, NULL, NULL, NULL);  // sleep forever
-    __builtin_unreachable();
-}
-
-// BEGIN JitAltstack
-/// [T-crash-quickaction-tlv] A signal altstack in its own mapping with a
-/// PROT_NONE guard page on each side. It used to be a 128 KB static array in
-/// the app's __bss, between the TLV descriptors and Swift's once tokens /
-/// metadata caches; anything running past either end of it (a handler or an
-/// adopting runtime using more than it was given) silently overwrote those
-/// words. Now an overrun faults at the guard page with its own address.
-/// NULL when the mapping fails: no altstack, signals run on the thread stack.
-static void *jit_altstack_alloc(size_t size) {
-    size_t page = (size_t)getpagesize();
-    size = (size + page - 1) & ~(page - 1);
-    size_t total = size + 2 * page;
-    char *base = mmap(NULL, total, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-    if (base == MAP_FAILED) return NULL;
-    if (mprotect(base, page, PROT_NONE) != 0 || mprotect(base + page + size, page, PROT_NONE) != 0) {
-        munmap(base, total);
-        return NULL;
-    }
-    return base + page;
-}
-// END JitAltstack
-
-// BEGIN DataOnceWatch
-/// [T-crash-bss-once-watch] 1.15 build 12 (iOS 27.0, 2026-10-07 14:26) died in
-/// ContentView.body reading QuickActionWorkflow.shared.$state: the once token
-/// said "initialised" but the static's storage word read 0, so the getter
-/// loaded from nil + 0x28. Same family as the 2026-10-05 crash (a once token,
-/// a metadata cache and a TLV thunk back to 0), but this word sat in __common,
-/// 10 MB away from the two canaries above, which therefore never fired. The
-/// writer is still unknown.
-///
-/// A completed dispatch_once / swift_once token settles to ~0 (libdispatch
-/// first stores a generation and marks it ~0 on a later call once quiesced)
-/// and then holds ~0 for the life of the process; there are hundreds of them
-/// spread through the image's static data. Watch all of them: one that reads 0
-/// again proves its page was wiped. The report names the zeroed words as image offsets (add the __TEXT
-/// vmaddr, 0x100000000 for the app binary, to look them up with nm), whether
-/// each page is now entirely zero, and its VM region now and at the first
-/// scan - a page replaced by a new mapping (munmap + mmap) is backed by a
-/// different VM object, one zeroed in place (memset) by the same one.
-#include <dlfcn.h>
-#include <mach-o/getsect.h>
-#include <mach-o/loader.h>
-#include <time.h>
-
-typedef void (*data_once_watch_log_fn)(const char *line);
-
-#define DATA_ONCE_DONE UINT64_MAX
-#define DATA_ONCE_MAX_REGIONS 64
-#define DATA_ONCE_MAX_REPORTS 3
-#define DATA_ONCE_MAX_PAGES_PER_REPORT 8
-
-struct data_once_region {
-    uint64_t start, size;
-    uint32_t tag, share, object, prot;
-};
-
-struct data_once_watch {
-    const struct mach_header_64 *image;
-    uint64_t lo, hi;             // span of the watched sections in memory
-    uint64_t *slots;             // addresses that held ~0 at the last scan
-    size_t count, cap;
-    uint64_t *preset;            // addresses that already held ~0 at image load
-    size_t preset_count, preset_cap;
-    struct data_once_region regions[DATA_ONCE_MAX_REGIONS];   // at the first scan
-    size_t region_count;
-    unsigned reports;
-};
-
-static const char *const k_data_once_sections[] = {"__data", "__bss", "__common"};
-
-static bool data_once_region_at(uint64_t addr, struct data_once_region *out) {
-    vm_address_t a = (vm_address_t)addr;
-    vm_size_t size = 0;
-    natural_t depth = 0;
-    struct vm_region_submap_info_64 info;
-    mach_msg_type_number_t n = VM_REGION_SUBMAP_INFO_COUNT_64;
-    if (vm_region_recurse_64(mach_task_self(), &a, &size, &depth,
-                             (vm_region_recurse_info_t)&info, &n) != KERN_SUCCESS)
-        return false;
-    *out = (struct data_once_region){a, size, info.user_tag, info.share_mode,
-                                     info.object_id, (uint32_t)info.protection};
-    return true;
-}
-
-static bool data_once_append(uint64_t **list, size_t *count, size_t *cap, uint64_t addr) {
-    if (*count == *cap) {
-        size_t grown_cap = *cap ? *cap * 2 : 1024;
-        uint64_t *grown = realloc(*list, grown_cap * sizeof(uint64_t));
-        if (grown == NULL) return false;
-        *list = grown;
-        *cap = grown_cap;
-    }
-    (*list)[(*count)++] = addr;
-    return true;
-}
-
-/// True when `addr` held ~0 at image load. The list is ascending (sections
-/// are walked in address order), so a binary search.
-static bool data_once_is_preset(const struct data_once_watch *w, uint64_t addr) {
-    size_t lo = 0, hi = w->preset_count;
-    while (lo < hi) {
-        size_t mid = lo + (hi - lo) / 2;
-        if (w->preset[mid] == addr) return true;
-        if (w->preset[mid] < addr) lo = mid + 1; else hi = mid;
-    }
-    return false;
-}
-
-/// Points the watch at the image containing `anchor`, records the span of its
-/// static data, and remembers every __data word that is ~0 before any code
-/// has run: those are initialisers such as iSH's `static int cached = -1`
-/// pairs (one merged 8-byte word reads ~0), which later legitimately become
-/// 0. Once tokens start at 0, so none of them is excluded. Call at image load.
-/// False when the image has none of the sections.
-static bool data_once_init(struct data_once_watch *w, const void *anchor) {
-    Dl_info info;
-    if (dladdr(anchor, &info) == 0 || info.dli_fbase == NULL) return false;
-    w->image = (const struct mach_header_64 *)info.dli_fbase;
-    w->lo = UINT64_MAX;
-    w->hi = 0;
-    for (size_t s = 0; s < sizeof(k_data_once_sections) / sizeof(k_data_once_sections[0]); s++) {
-        unsigned long size = 0;
-        uint8_t *sect = getsectiondata(w->image, "__DATA", k_data_once_sections[s], &size);
-        if (sect == NULL || size == 0) continue;
-        if ((uint64_t)sect < w->lo) w->lo = (uint64_t)sect;
-        if ((uint64_t)sect + size > w->hi) w->hi = (uint64_t)sect + size;
-    }
-    unsigned long size = 0;
-    uint8_t *data = getsectiondata(w->image, "__DATA", "__data", &size);
-    if (data != NULL) {
-        uint64_t start = ((uint64_t)data + 7) & ~7ULL, end = (uint64_t)data + size;
-        for (uint64_t a = start; a + sizeof(uint64_t) <= end; a += sizeof(uint64_t))
-            if (*(volatile uint64_t *)a == DATA_ONCE_DONE
-                && !data_once_append(&w->preset, &w->preset_count, &w->preset_cap, a))
-                break;
-    }
-    return w->hi > w->lo;
-}
-
-/// Rebuilds the slot list from the words that hold ~0 now, and on the first
-/// call records the VM regions over the span. Pages that are not resident are
-/// skipped: reading one would fault a fresh zero page in for nothing (a page a
-/// token was written to is resident, or compressed and then simply missed).
-static void data_once_scan(struct data_once_watch *w) {
-    w->count = 0;
-    uint64_t page = (uint64_t)vm_page_size;
-    for (size_t s = 0; s < sizeof(k_data_once_sections) / sizeof(k_data_once_sections[0]); s++) {
-        unsigned long size = 0;
-        uint8_t *sect = getsectiondata(w->image, "__DATA", k_data_once_sections[s], &size);
-        if (sect == NULL || size < sizeof(uint64_t)) continue;
-        uint64_t start = ((uint64_t)sect + 7) & ~7ULL, end = (uint64_t)sect + size;
-        for (uint64_t p = start & ~(page - 1); p < end; p += page) {
-            char resident = 0;
-            if (mincore((void *)p, (size_t)page, &resident) != 0 || !(resident & MINCORE_INCORE))
-                continue;
-            uint64_t a = p < start ? start : p, e = p + page < end ? p + page : end;
-            for (; a + sizeof(uint64_t) <= e; a += sizeof(uint64_t))
-                if (*(volatile uint64_t *)a == DATA_ONCE_DONE && !data_once_is_preset(w, a)
-                    && !data_once_append(&w->slots, &w->count, &w->cap, a))
-                    return;
-        }
-    }
-    if (w->region_count == 0) {
-        for (uint64_t a = w->lo; a < w->hi && w->region_count < DATA_ONCE_MAX_REGIONS;) {
-            struct data_once_region r;
-            if (!data_once_region_at(a, &r) || r.size == 0) break;
-            w->regions[w->region_count++] = r;
-            a = r.start + r.size;
-        }
-    }
-}
-
-static const struct data_once_region *data_once_baseline(const struct data_once_watch *w, uint64_t addr) {
-    for (size_t i = 0; i < w->region_count; i++)
-        if (addr >= w->regions[i].start && addr < w->regions[i].start + w->regions[i].size)
-            return &w->regions[i];
-    return NULL;
-}
-
-static void data_once_describe(const struct data_once_watch *w, const struct data_once_region *r,
-                               char *buf, size_t n) {
-    if (r == NULL) {
-        snprintf(buf, n, "unknown");
-        return;
-    }
-    uint64_t base = (uint64_t)w->image;
-    snprintf(buf, n, "[+0x%llx +0x%llx) prot=%u tag=%u share=%u obj=0x%x",
-             (unsigned long long)(r->start - base), (unsigned long long)(r->start + r->size - base),
-             r->prot, r->tag, r->share, r->object);
-}
-
-static bool data_once_page_is_zero(uint64_t page_start, uint64_t page) {
-    for (uint64_t a = page_start; a < page_start + page; a += sizeof(uint64_t))
-        if (*(volatile uint64_t *)a != 0) return false;
-    return true;
-}
-
-/// Counts the watched words that read 0 now and logs them (at most
-/// DATA_ONCE_MAX_REPORTS times per process, so a wipe is reported without
-/// flooding the log). A word that moved from ~0 to another non-zero value is
-/// not counted: that is a variable that happened to hold -1, not a wipe.
-static size_t data_once_check(struct data_once_watch *w, double uptime, data_once_watch_log_fn log) {
-    size_t zeroed = 0, first = 0, last = 0;
-    for (size_t i = 0; i < w->count; i++) {
-        if (*(volatile uint64_t *)w->slots[i] != 0) continue;
-        if (zeroed++ == 0) first = i;
-        last = i;
-    }
-    if (zeroed == 0 || w->reports >= DATA_ONCE_MAX_REPORTS) return zeroed;
-    w->reports++;
-    uint64_t base = (uint64_t)w->image, page = (uint64_t)vm_page_size;
-    char line[640];
-    snprintf(line, sizeof(line),
-             "[BssCanary] ⚠️ %zu of %zu completed once tokens read 0 again at %.0fs since launch "
-             "(image offsets +0x%llx..+0x%llx) - the app's static data was wiped; expect unrelated crashes "
-             "(nil statics, re-run initialisers, zero TLV thunks)",
-             zeroed, w->count, uptime,
-             (unsigned long long)(w->slots[first] - base), (unsigned long long)(w->slots[last] - base));
-    log(line);
-    uint64_t prev_page = 0;
-    unsigned pages = 0;
-    for (size_t i = first; i <= last && pages < DATA_ONCE_MAX_PAGES_PER_REPORT; i++) {
-        uint64_t pg = w->slots[i] & ~(page - 1);
-        if (*(volatile uint64_t *)w->slots[i] != 0 || pg == prev_page) continue;
-        prev_page = pg;
-        pages++;
-        size_t on_page = 0, zero_on_page = 0;
-        for (size_t j = 0; j < w->count; j++) {
-            if ((w->slots[j] & ~(page - 1)) != pg) continue;
-            on_page++;
-            if (*(volatile uint64_t *)w->slots[j] == 0) zero_on_page++;
-        }
-        struct data_once_region now;
-        bool have_now = data_once_region_at(pg, &now) && now.start <= pg;
-        const struct data_once_region *then = data_once_baseline(w, pg);
-        // Compare the backing object, not the bounds: any later mapping change
-        // inside the original region splits it, which moves the bounds of
-        // untouched pages too.
-        bool replaced = have_now && then != NULL
-            && (now.object != then->object || now.tag != then->tag);
-        char now_s[160], then_s[160];
-        data_once_describe(w, have_now ? &now : NULL, now_s, sizeof(now_s));
-        data_once_describe(w, then, then_s, sizeof(then_s));
-        snprintf(line, sizeof(line),
-                 "[BssCanary]   page +0x%llx: %zu/%zu tokens zeroed, page all zero=%s, region replaced=%s; "
-                 "now %s; at first scan %s",
-                 (unsigned long long)(pg - base), zero_on_page, on_page,
-                 data_once_page_is_zero(pg, page) ? "yes" : "no",
-                 then == NULL || !have_now ? "unknown" : (replaced ? "yes" : "no"), now_s, then_s);
-        log(line);
-    }
-    return zeroed;
-}
-
-/// Checks every 5 s; every minute (and first at 20 s, after launch-time
-/// initialisers ran) checks and then rescans, so tokens completed later are
-/// watched too. All on one timer source, so ticks never overlap.
-static void data_once_watch_start(const void *anchor, data_once_watch_log_fn log) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        static struct data_once_watch watch;
-        if (!data_once_init(&watch, anchor)) return;
-        uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-        __block unsigned ticks = 0;
-        static dispatch_source_t timer;
-        timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
-                                       dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
-        dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC),
-                                  5 * NSEC_PER_SEC, NSEC_PER_SEC);
-        dispatch_source_set_event_handler(timer, ^{
-            double uptime = (double)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t0) / 1e9;
-            if (ticks > 0) data_once_check(&watch, uptime, log);
-            if (ticks % 12 == 0) {
-                uint64_t s0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-                data_once_scan(&watch);
-                if (ticks == 0) {
-                    char line[200];
-                    snprintf(line, sizeof(line),
-                             "[BssCanary] watching %zu once tokens over %.1f MB of static data "
-                             "(%zu ~0 initialisers skipped, %zu regions, scan %.1f ms)",
-                             watch.count, (double)(watch.hi - watch.lo) / 1048576.0,
-                             watch.preset_count, watch.region_count,
-                             (double)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - s0) / 1e6);
-                    log(line);
-                }
-            }
-            ticks++;
-        });
-        dispatch_resume(timer);
-    });
-}
-// END DataOnceWatch
-
-// [FEAT-261107-03] Canaries in this file's __data and __bss, next to iSH's statics.
-MINIS_DIAG_CANARIES(ishkernel, 3, 4)
-// [FEAT-261107-04] Read-only guard pages beside them: this file's statics open
-// __data and __bss, so one page sits at the start of __data and one at the
-// start of __bss, just above the TLV descriptors (__thread_vars).
-MINIS_DIAG_GUARD_PAGE(data, "__DATA,__data")
-MINIS_DIAG_GUARD_PAGE_BSS(bss)
-
-static void data_once_watch_nslog(const char *line) {
-    NSLog(@"ISHKernel: %s", line);
-}
-
-/// Runs at image load, before any of iSH starts: the 2026-10-07 crash gave no
-/// sign of whether a guest had run, so the watch must not depend on it.
-__attribute__((constructor))
-static void data_once_watch_install(void) {
-    data_once_watch_start((const void *)&data_once_watch_install, data_once_watch_nslog);
-}
-
-static double g_bss_canary_started_uptime;
-
-/// [T-crash-quickaction-tlv] Logs once if a canary set at install has
-/// changed - the app's own static data was overwritten. Cheap: four loads.
-static void bss_canary_check(void) {
-    // [FEAT-261107-03] The app-wide canaries and every TLV descriptor
-    // (CrashSignalHandler.m DiagCore): logs only when what is damaged changed.
-    NSString *canaries = minis_canary_check_report(0);
-    if (canaries) NSLog(@"ISHKernel: [BssCanary] ⚠️ %@", canaries);
-    // [FIX-261104-35] The TLV descriptors' thunks, which the earlier canaries
-    // and DataOnceWatch do not cover, so the wipe gets a time in the log
-    // instead of surfacing hours later as a PC 0 crash.
-    static bool tlv_reported;
-    if (!tlv_reported && !jit_handler_tlv_intact()) {
-        tlv_reported = true;
-        NSLog(@"ISHKernel: [BssCanary] ⚠️ __thread_vars TLV descriptor thunk(s) read 0 %.0fs after the canaries were set - "
-              "the app's static data was overwritten; a later crash anywhere is likely (zero metadata caches, PC 0)",
-              [[NSProcessInfo processInfo] systemUptime] - g_bss_canary_started_uptime);
-    }
-    static bool reported;
-    if (reported) return;
-    uint64_t b0 = g_bss_canary_before[0], b1 = g_bss_canary_before[1];
-    uint64_t a0 = g_bss_canary_after[0], a1 = g_bss_canary_after[1];
-    if (b0 == BSS_CANARY_PATTERN && b1 == BSS_CANARY_PATTERN
-        && a0 == BSS_CANARY_PATTERN && a1 == BSS_CANARY_PATTERN) return;
-    reported = true;
-    NSLog(@"ISHKernel: [BssCanary] ⚠️ app __bss canary overwritten (before=%016llx,%016llx after=%016llx,%016llx) - "
-          "static data near ISHKernel.m was clobbered; expect unrelated crashes (re-run once tokens, zero TLV thunks)",
-          (unsigned long long)b0, (unsigned long long)b1, (unsigned long long)a0, (unsigned long long)a1);
-}
-
-static void bss_canary_start(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        g_bss_canary_started_uptime = [[NSProcessInfo processInfo] systemUptime];
-        g_bss_canary_before[0] = g_bss_canary_before[1] = BSS_CANARY_PATTERN;
-        g_bss_canary_after[0] = g_bss_canary_after[1] = BSS_CANARY_PATTERN;
-        static dispatch_source_t timer;
-        timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
-                                       dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
-        dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC),
-                                  5 * NSEC_PER_SEC, NSEC_PER_SEC);
-        dispatch_source_set_event_handler(timer, ^{ bss_canary_check(); });
-        dispatch_resume(timer);
-    });
-}
-
-static void install_jit_crash_handler(void) {
-    // [T-crash-quickaction-tlv] Each thread that installs gets its OWN guarded
-    // altstack (a static one was shared by every installing thread). Keep an
-    // altstack this thread already has from an earlier boot.
-    stack_t old;
-    if (sigaltstack(NULL, &old) != 0 || (old.ss_flags & SS_DISABLE) || old.ss_sp == NULL) {
-        void *altstack = jit_altstack_alloc(SIGSTKSZ);
-        if (altstack != NULL) {
-            stack_t ss = {.ss_sp = altstack, .ss_size = SIGSTKSZ};
-            sigaltstack(&ss, NULL);
-        } else {
-            NSLog(@"ISHKernel: guarded signal altstack mmap failed - crash signals run on the thread stack");
-        }
-    }
-    bss_canary_start();
-
-    struct sigaction sa = {0};
-    sa.sa_sigaction = jit_crash_handler;
-    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
-    // [T-crash-signal-refault] Keep what was installed before (the app's
-    // CrashSignalHandler) for the non-iSH-thread path. A second boot must not
-    // record our own handler as "previous", or that path would loop.
-    const int crash_signals[] = { SIGSEGV, SIGBUS, SIGILL, SIGTRAP };
-    for (size_t i = 0; i < sizeof(crash_signals) / sizeof(crash_signals[0]); i++) {
-        int s = crash_signals[i];
-        struct sigaction current;
-        if (sigaction(s, NULL, &current) == 0
-            && !((current.sa_flags & SA_SIGINFO) && current.sa_sigaction == jit_crash_handler)) {
-            g_prev_crash_actions[s] = current;
-        }
-        sigaction(s, &sa, NULL);
-    }
-    // Note: SIGABRT intentionally NOT handled — it's used by the system
-    // (assert(), Swift runtime, malloc failure) and intercepting it prevents
-    // normal crash reporting and can mask OOM conditions.
-    NSLog(@"ISHKernel: JIT crash recovery handler installed");
-}
-
-// Forward declaration of private methods for C callbacks
-@interface ISHKernel()
-- (void)handleCommandOutputInternal:(NSString *)output;
-@end
-
-#pragma mark - TTY Driver
-
-// TTY write callback - sends output to UI
-static int ish_tty_write(struct tty *tty, const void *buf, size_t len, bool blocking) {
-    if (len == 0) return 0;
-
-    NSData *data = [NSData dataWithBytes:buf length:len];
-    NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-
-    dispatch_async(dispatch_get_main_queue(), ^{
-        // If we're waiting for command completion, buffer the output
-        if (g_sharedKernel) {
-            [g_sharedKernel handleCommandOutputInternal:text];
-        }
-
-        // Call output callback if set
-        if (g_sharedKernel.outputCallback) {
-            g_sharedKernel.outputCallback(data);
-        } else {
-            NSLog(@"ISHKernel: Warning - no output callback set");
-        }
-
-        // Also post notification
-        [[NSNotificationCenter defaultCenter]
-            postNotificationName:ISHTerminalOutputNotification
-            object:nil
-            userInfo:@{@"data": data}];
-    });
-
-    return (int)len;
-}
-
-static int ish_tty_init(struct tty *tty) {
-    return 0;
-}
-
-static void ish_tty_cleanup(struct tty *tty) {
-}
-
-// Define TTY driver operations
-static struct tty_driver_ops ish_console_ops = {
-    .init = ish_tty_init,
-    .write = ish_tty_write,
-    .cleanup = ish_tty_cleanup,
-};
-
-// Define console TTY driver (used for init process stdio)
-DEFINE_TTY_DRIVER(ish_console_driver, &ish_console_ops, TTY_CONSOLE_MAJOR, 8);
-
-// PTY driver for interactive shell sessions (uses pty_open_fake)
-static struct tty_driver ish_pty_driver = {.ops = &ish_console_ops};
-
-#pragma mark - Process Exit Handler
-
-static void handle_process_exit(struct task *task, int code) {
-    // Only notify for init (parent == NULL) and direct children of init
-    // (parent->parent == NULL). Grandchildren and deeper descendants are
-    // ignored to avoid pids_lock contention with sys_wait4/wait_for.
-    if (task->parent != NULL && task->parent->parent != NULL)
-        return;
-
-    pid_t pid = task->pid;
-    dispatch_async(dispatch_get_main_queue(), ^{
-#if TARGET_OS_OSX
-        log_vm_engine_details_once();
-#endif
-        [[NSNotificationCenter defaultCenter]
-            postNotificationName:ISHProcessExitedNotification
-            object:nil
-            userInfo:@{@"pid": @(pid), @"code": @(code)}];
-    });
-}
-
-#pragma mark - ISHKernel Implementation
-
-/// [FEAT-261027-15] An app thread lent to the iSH kernel for one scope:
-/// `int x __attribute__((cleanup(diag_borrow_scope_end))) = diag_borrow_scope_begin();`
-/// ends the span on every return.
-static int diag_borrow_scope_begin(void) {
-    minis_ish_diag_borrow_begin();
-    return 0;
-}
-static void diag_borrow_scope_end(int *unused) {
-    (void) unused;
-    minis_ish_diag_borrow_end();
-}
-
-@implementation ISHKernel {
-    BOOL _isBooted;
-    struct tty *_consoleTTY;
-    NSString *_rootPath;    // Host filesystem path to fakefs root (contains data/ + meta.db)
-    NSString *_dataPath;    // Host filesystem path to fakefs data/ directory
-    NSString *_dnsHostPath; // Host path to resolv.conf (Library/MinisChat/dns/resolv.conf)
-
-    // Command execution state
-    NSMutableString *_commandOutputBuffer;
-    ISHCommandCompletionCallback _commandCompletionCallback;
-    NSTimer *_commandTimeoutTimer;
-    dispatch_queue_t _commandQueue;
-}
-
-#pragma mark - Diagnostics switch [FEAT-261107-03]
-
-// BEGIN ShellRuntimeSwitch
-/// [FEAT-261107-03] INV-261107-03 H2: is iSH the writer that wipes the app's
-/// static data? An affected tester turns this on and runs as usual; if the
-/// PC=0 / BoringSSL crashes stop, iSH is implicated. Off by default: an absent
-/// key reads NO, and nothing else on the boot path changes.
-static NSString *const ShellRuntimeDisabledDefaultsKey = @"diagDisableShellRuntime";
-const int ISHKernelBootDisabledByDiagnostics = -95;   // -EOPNOTSUPP
-
-+ (BOOL)isShellRuntimeDisabledForDiagnostics {
-    static BOOL disabled;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        disabled = [NSUserDefaults.standardUserDefaults boolForKey:ShellRuntimeDisabledDefaultsKey];
-        if (disabled) NSLog(@"ISHKernel: [Diag] the shell runtime is off for this run (diagnostics switch)");
-    });
-    return disabled;
-}
-// END ShellRuntimeSwitch
-
-#pragma mark - AOJIT [T-ios-aojit]
-
-+ (BOOL)isAOJITEnabled {
-    // [T-aojit-default-on] On unless the user switched it off: an absent key
-    // (fresh install, or the setting never touched) reads YES, while a value
-    // the user stored, on or off, is kept as is.
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    if ([defaults objectForKey:AOJITEnabledDefaultsKey] == nil) return YES;
-    return [defaults boolForKey:AOJITEnabledDefaultsKey];
-}
-
-+ (void)setAOJITEnabled:(BOOL)enabled {
-    [NSUserDefaults.standardUserDefaults setBool:enabled forKey:AOJITEnabledDefaultsKey];
-    [self applyAOJIT];
-}
-
-+ (void)applyAOJIT {
-    BOOL on = [self isAOJITEnabled];
-    const char *cmd = on ? "on" : "off";
-    int rc = jit_control(cmd, strlen(cmd));
-    NSLog(@"ISHKernel: [AOJIT] %s (rc=%d)", cmd, rc);
-}
-
-+ (NSString *)aojitStatusReport {
-    size_t size = 16384;
-    char *buf = malloc(size);
-    if (buf == NULL) return @"";
-    jit_describe(buf, size);
-    NSString *text = [NSString stringWithUTF8String:buf] ?: @"";
-    free(buf);
-    return text;
-}
-
-+ (ISHKernel *)shared {
-    static ISHKernel *instance = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        instance = [[ISHKernel alloc] init];
-        g_sharedKernel = instance;
-    });
-    return instance;
-}
-
-- (instancetype)init {
-    self = [super init];
-    if (self) {
-        _isBooted = NO;
-        _consoleTTY = NULL;
-        _commandOutputBuffer = [NSMutableString new];
-        _commandQueue = dispatch_queue_create("com.minisapp.ish.command", DISPATCH_QUEUE_SERIAL);
-    }
-    return self;
-}
-
-- (BOOL)isBooted {
-    return _isBooted;
-}
-
-- (int)bootWithRootPath:(NSString *)rootPath {
-    if (_isBooted) {
-        NSLog(@"ISHKernel: Already booted");
-        return 0;
-    }
-    // [FEAT-261107-03] The diagnostics switch: nothing of iSH starts. The
-    // callers check it first; this is the backstop.
-    if ([ISHKernel isShellRuntimeDisabledForDiagnostics]) {
-        NSLog(@"ISHKernel: [Diag] boot skipped - the shell runtime is off (diagnostics switch)");
-        return ISHKernelBootDisabledByDiagnostics;
-    }
-
-    int err;
-
-#if TARGET_OS_OSX
-    // [FEAT-261027-17] Run guest code in the JIT instead of the
-    // Hypervisor.framework VM, without a rebuild: launch with
-    // `-ISHForceJIT YES` (or set the defaults key). libish reads ISH_HVF once,
-    // at its first hvf_on(), which the boot below makes, so it must be set
-    // here. An ISH_HVF already in the environment (an Xcode scheme) wins.
-    if ([NSUserDefaults.standardUserDefaults boolForKey:@"ISHForceJIT"] && getenv("ISH_HVF") == NULL) {
-        setenv("ISH_HVF", "0", 1);
-        NSLog(@"ISHKernel: ISHForceJIT set: guest code runs in the JIT");
-    }
-#endif
-
-    // 0. Install JIT crash recovery handler (must be before any JIT code runs)
-    install_jit_crash_handler();
-
-    // [T-ish-anon-cap-dynamic] Derive the guest anonymous-memory cap from what
-    // THIS device can actually spare, instead of one compile-time number that
-    // is decorative on big phones and useless on small ones. os_proc_
-    // available_memory() reports the current distance to the jetsam line;
-    // give the guest a share of it (the app's own UI/WebViews/caches grow too)
-    // and let the kernel-side setter clamp to the 2GB ceiling. Computed once
-    // at boot — this runs foregrounded, which is the relevant budget: the
-    // background line is far lower, but background guest CPU is already
-    // throttled to ~5% duty so it cannot allocate fast enough to matter.
-    //
-    // ┌─────────────────────────────────────────────────────────────────────┐
-    // │ [T-ish-anon-cap-share] GUEST_MEMORY_SHARE = 0.8 — DO NOT RAISE THIS │
-    // │ without re-measuring low-memory devices first.                      │
-    // └─────────────────────────────────────────────────────────────────────┘
-    //
-    // Raised 0.6 -> 0.8 deliberately (2026-08-25) to push the trip point out
-    // for heavy guest workloads. This is a KNOWN, ACCEPTED TRADEOFF, not a
-    // tuning knob: whatever share is NOT given to the guest is all the app
-    // itself gets. Measured/estimated headroom left for the app at 0.8:
-    //
-    //   iPhone 17 Pro  available ~2030 MB -> guest ~1624 MB, app ~406 MB
-    //   iPhone 11      available ~1400 MB -> guest ~1120 MB, app ~280 MB  (est.)
-    //   iPhone 8       available ~700 MB  -> guest ~560 MB,  app ~140 MB  (est.)
-    //
-    // On an iPhone 8 the app alone has been observed at ~130 MB before the
-    // guest allocates anything, so 0.8 leaves it almost nothing — one WebView
-    // or a large transcript can push the APP over the jetsam line even while
-    // the guest is dutifully under its cap. That is the failure this whole
-    // mechanism exists to prevent, reappearing from the other side. Anything
-    // above 0.8 should be considered broken on 2GB-class hardware unless the
-    // iPhone 8/11 numbers above are replaced with real measurements.
-    //
-    // Note also that `avail` is DYNAMIC, not a fixed per-app quota: the same
-    // iPhone 17 Pro reported 2030 MB while the system was busy (sys free
-    // 1035/3851 MB) yet let the app reach 3363 MB on 2026-08-24 when it was
-    // idle. So this cap moves with system pressure by design; the 2GB ceiling
-    // in mm.h is what keeps a roomy moment from handing out an absurd limit.
-    //
-    // [T-ish-anon-cap-page-units] Divide by the HOST page size, not the guest
-    // 4KB one. The counter is in guest pages, but each committed guest page
-    // occupies a whole 16KB host page, so converting a host-byte budget with
-    // 4096 authorises 4x what was intended — the 2026-08-25 device test
-    // installed a nominal 1953MB cap that really allowed ~7.6GB, and the
-    // runaway compile reached jetsam at 3361MB without one refusal firing.
-    {
-        size_t avail = ish_available_memory();
-        size_t hostPage = (size_t)getpagesize();
-        if (avail > 0 && hostPage > 0) {
-            // See the GUEST_MEMORY_SHARE box above before changing this.
-            static const double kGuestMemoryShare = 0.8;
-            long pages = (long)((double)avail * kGuestMemoryShare / (double)hostPage);
-            ish_set_anon_page_limit(pages);
-            extern _Atomic long anon_page_limit;
-            long effective = atomic_load(&anon_page_limit);
-            // Report the HOST memory this authorises — the number that has to
-            // stay under jetsam — not the guest-page count times 4KB.
-            double capMB = (double)effective * (double)hostPage / (1024 * 1024);
-            NSLog(@"ISHKernel: guest anon cap = %.0f MB host (%ld guest pages, "
-                  @"host page %zuKB, share %.0f%%, app headroom %.0f MB, "
-                  @"available %.0f MB, ceiling %.0f MB)",
-                  capMB, effective, hostPage / 1024,
-                  kGuestMemoryShare * 100.0,
-                  (double)avail / (1024 * 1024) - capMB,
-                  (double)avail / (1024 * 1024),
-                  (double)ANON_MMAP_LIMIT_PAGES * (double)hostPage / (1024 * 1024));
-        } else {
-            NSLog(@"ISHKernel: os_proc_available_memory unavailable — keeping default anon cap");
-        }
-    }
-
-    // [T-ish-footprint-brake] Start the live memory governor. Once its first
-    // feed lands, the ledger cap installed above stops being the admission
-    // control (it keeps counting for meminfo/diagnostics) and admission
-    // follows real jetsam headroom instead — see mm.h for the design. The
-    // ledger install stays because it is the fallback regime if the governor
-    // can never measure (footprint mode never activates).
-    ish_memory_governor_start();
-    // [T-ish-cpu-top] Continuous per-thread CPU attribution in the daily log
+// [T-ish-cpu-top] Continuous per-thread CPU attribution in the daily log
     // (defined with the governor code further down).
     extern void ish_cpu_top_start(void);
     ish_cpu_top_start();
@@ -1563,21 +853,6 @@ const int ISHKernelBootDisabledByDiagnostics = -95;   // -EOPNOTSUPP
         return err;
     }
     NSLog(@"ISHKernel: Root filesystem mounted at %@", _dataPath);
-
-    // Register the rootfs's canonical (symlink-resolved) host path with
-    // fakefs so fakefs_bind_mount_resolve_path can suppress
-    // self-containing bind mounts. F_GETPATH on Apple platforms returns
-    // the canonical path (e.g. /Users/<user>/Library/Containers/<bundle>
-    // /Data/Documents/alpine-rootfs/data), so we must canonicalize via
-    // realpath() — otherwise the ancestor check below misses on macOS
-    // where the user's home tree happens to contain the sandbox.
-    char canonical_data_path[PATH_MAX];
-    if (realpath(_dataPath.fileSystemRepresentation, canonical_data_path) != NULL) {
-        NSLog(@"ISHKernel: rootfs canonical data path = %s", canonical_data_path);
-        fakefs_set_rootfs_data_path(canonical_data_path);
-    } else {
-        NSLog(@"ISHKernel: realpath(_dataPath) failed (errno=%d), bind-mount cycle guard disabled", errno);
-    }
 
     // [T-ios-aojit] Before any guest code runs: the runtime starts with AOT
     // installs ON, and AOJIT must default to off.
@@ -3155,7 +2430,7 @@ static void cputop_describe_guests(cputop_hot_t *hot, int nhot, char out[][96], 
             sysc_out[h] = t->syscall_restart_num;
             snprintf(out[h], 96, " guest pid=%d comm=%s last=%s(%u) sys=%u blk=%d",
                      t->pid, comm, cputop_syscall_name(t->syscall_restart_num),
-                     t->syscall_restart_num, sysc, t->blocking ? 1 : 0);
+                     t->syscall_restart_num, sysc, t->io_block ? 1 : 0);
         }
     }
     unlock(&pids_lock);
@@ -3439,7 +2714,7 @@ static void cputop_tick(void) {
     uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
     uint64_t proc_ns = gov_process_cpu_ns();
     uint64_t forks = atomic_load(&ish_guest_forks);
-    uint64_t pc[6]; path_cache_stats(pc);
+    uint64_t pc[6] = {0};
     uint64_t fr[3]; ish_fork_rate_stats(&fr[0], &fr[1], &fr[2]);   // [T-ish-fork-rate] throttled, bypassed, slept ns
     g_cputop_ticks++;
 
@@ -3609,6 +2884,10 @@ void ish_cpu_top_start(void) {
 @implementation ISHKernel (PathReverse)
 
 - (void)installPathReverseHandler:(ISHPathReverseHandler)handler {
+#if MINIS_AOK_KERNEL
+    (void)handler;
+    return;
+#else
     if (handler == nil) {
         fakefs_set_path_reverse_hook(NULL);
         atomic_store_explicit(&g_path_reverse_block, NULL, memory_order_release);
@@ -3618,6 +2897,7 @@ void ish_cpu_top_start(void) {
     void *raw = (void *)CFBridgingRetain(copied);  /* retained forever */
     atomic_store_explicit(&g_path_reverse_block, raw, memory_order_release);
     fakefs_set_path_reverse_hook(ish_path_reverse_trampoline);
+#endif
 }
 
 @end
